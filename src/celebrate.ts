@@ -19,8 +19,8 @@ export function cashCelebrate(paise: number, plate: string) {
   el.setAttribute('aria-live', 'assertive')
   el.setAttribute('aria-label', `Cash received ${inr(paise)} for ${plate}`)
   const note = (i: number) => `<div class="cc-note n${i}"><span class="cc-note-in"><b>₹</b><i></i><i></i><i></i></span></div>`
-  const sparks = Array.from({ length: 16 }, (_, i) => {
-    const a = (i / 16) * Math.PI * 2
+  const sparks = Array.from({ length: 10 }, (_, i) => {
+    const a = (i / 10) * Math.PI * 2
     const d = 118 + (i % 3) * 30
     return `<i class="cc-spark s${i % 4}" style="--x:${(Math.cos(a) * d).toFixed(1)}px;--y:${(Math.sin(a) * d).toFixed(1)}px;--r:${i * 53}deg;--d:${(i % 4) * 35}ms"></i>`
   }).join('')

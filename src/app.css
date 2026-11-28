@@ -263,17 +263,18 @@ html,body{background:var(--color-bg-page)}
    coin flips to the tick at 1.45s with ripple + sparks, amount counts up, closes at 3.9s. */
 .cash-cel{position:fixed;inset:0;z-index:300;display:grid;place-items:center;padding:16px;cursor:pointer;overflow:hidden;
   background:radial-gradient(circle at 50% 40%,rgba(26,158,90,.32),transparent 60%),rgba(9,16,38,.95);
-  opacity:0;transition:opacity .22s ease-out}
+  opacity:0;transition:opacity .22s ease-out;will-change:opacity;contain:strict}
 .cash-cel.cc-on{opacity:1}
 .cash-cel.cc-out{opacity:0;transition:opacity .32s ease-in}
 .cash-cel.cc-out .cc-stage{transform:translateY(-12px) scale(.97);transition:transform .32s ease-in}
 .cc-stage{display:flex;flex-direction:column;align-items:center;text-align:center;color:#fff}
 .cc-burst{position:relative;width:170px;height:170px;display:grid;place-items:center;margin-bottom:20px;perspective:700px}
 .cc-burst>*{grid-area:1/1}
+.cc-coin,.cc-flip,.cc-glow,.cc-ripple,.cc-spark,.cc-amt{will-change:transform,opacity}
 
 /* beat 1: rupee notes */
 .cc-note{width:132px;height:70px;border-radius:8px;opacity:0;z-index:3;
-  background:linear-gradient(135deg,#9fd8b4,#5fae86 55%,#3f8f6a);box-shadow:0 10px 24px rgba(0,0,0,.35);padding:5px}
+  background:linear-gradient(135deg,#9fd8b4,#5fae86 55%,#3f8f6a);padding:5px;will-change:transform,opacity}
 .cc-note-in{display:flex;align-items:center;gap:6px;height:100%;border:1.5px solid rgba(255,255,255,.55);border-radius:5px;padding:0 8px;position:relative}
 .cc-note b{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:50%;background:rgba(255,255,255,.85);color:#2f7a55;font-size:20px;font-weight:800}
 .cc-note i{display:block;height:4px;flex:1;border-radius:2px;background:rgba(255,255,255,.5)}
@@ -289,7 +290,7 @@ html,body{background:var(--color-bg-page)}
 .cc-flip{position:relative;width:100%;height:100%;transform-style:preserve-3d}
 .cc-on .cc-flip{animation:cc-flip .6s cubic-bezier(.45,0,.2,1) 1.2s both}
 .cc-face{position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;backface-visibility:hidden;-webkit-backface-visibility:hidden}
-.cc-front{background:radial-gradient(circle at 34% 28%,#ffe9a8,#f2b631 52%,#c98a12);box-shadow:inset 0 0 0 7px rgba(255,255,255,.28),inset 0 -6px 0 rgba(0,0,0,.14),0 18px 46px rgba(242,182,49,.45)}
+.cc-front{background:radial-gradient(circle at 34% 28%,#ffe9a8,#f2b631 52%,#c98a12);box-shadow:inset 0 0 0 7px rgba(255,255,255,.28),inset 0 -6px 0 rgba(0,0,0,.14)}
 .cc-front span{font-size:68px;font-weight:800;color:#8a5a00;text-shadow:0 2px 0 rgba(255,255,255,.45)}
 .cc-back{transform:rotateY(180deg);
   background:radial-gradient(circle at 35% 30%,color-mix(in srgb,var(--color-success-solid,#1a9e5a) 65%,#fff),var(--color-success-solid,#1a9e5a) 62%);
