@@ -1,0 +1,68 @@
+train photos 6717 val photos 381 device cuda
+COCO weights loaded: 636 of 642
+/workspace/scripts/yolox_train.py:125: FutureWarning: You are using `torch.load` with `weights_only=False` (the current default value), which uses the default pickle module implicitly. It is possible to construct malicious pickle data which will execute arbitrary code during unpickling (See https://github.com/pytorch/pytorch/blob/main/SECURITY.md#untrusted-models for more details). In a future release, the default value for `weights_only` will be flipped to `True`. This limits the functions that could be executed during unpickling. Arbitrary objects will no longer be allowed to be loaded via this mode unless they are explicitly allowlisted by the user via `torch.serialization.add_safe_globals`. We recommend you start setting `weights_only=True` for any use case where you don't have full control of the loaded file. Please open an issue on GitHub for any issues related to this experimental feature.
+  if os.environ.get('INIT'): model.load_state_dict(torch.load(os.environ['INIT'], map_location='cpu')); print('continuing from', os.environ['INIT'], flush=True)
+continuing from /workspace/repo/training/models/finder_yolox224.pt
+/workspace/yolox_src/yolox/models/yolo_head.py:474: FutureWarning: `torch.cuda.amp.autocast(args...)` is deprecated. Please use `torch.amp.autocast('cuda', args...)` instead.
+  with torch.cuda.amp.autocast(enabled=False):
+epoch 1/60 loss 2.737 val found 0.982 tight 0.885 best 1.866 32s
+epoch 2/60 loss 2.590 val found 0.987 tight 0.908 best 1.895 29s
+epoch 3/60 loss 2.698 val found 0.982 tight 0.887 best 1.895 30s
+epoch 4/60 loss 2.787 val found 0.982 tight 0.858 best 1.895 29s
+epoch 5/60 loss 2.781 val found 0.976 tight 0.850 best 1.895 30s
+epoch 6/60 loss 2.827 val found 0.979 tight 0.850 best 1.895 30s
+epoch 7/60 loss 2.783 val found 0.969 tight 0.853 best 1.895 29s
+epoch 8/60 loss 2.799 val found 0.969 tight 0.822 best 1.895 30s
+epoch 9/60 loss 2.794 val found 0.974 tight 0.777 best 1.895 31s
+epoch 10/60 loss 2.777 val found 0.976 tight 0.882 best 1.895 30s
+epoch 11/60 loss 2.796 val found 0.976 tight 0.864 best 1.895 29s
+epoch 12/60 loss 2.761 val found 0.979 tight 0.906 best 1.895 30s
+epoch 13/60 loss 2.779 val found 0.958 tight 0.822 best 1.895 30s
+epoch 14/60 loss 2.778 val found 0.982 tight 0.866 best 1.895 29s
+epoch 15/60 loss 2.739 val found 0.979 tight 0.906 best 1.895 30s
+epoch 16/60 loss 2.756 val found 0.971 tight 0.798 best 1.895 30s
+epoch 17/60 loss 2.721 val found 0.979 tight 0.824 best 1.895 31s
+epoch 18/60 loss 2.721 val found 0.974 tight 0.890 best 1.895 30s
+epoch 19/60 loss 2.739 val found 0.987 tight 0.895 best 1.895 30s
+epoch 20/60 loss 2.706 val found 0.969 tight 0.772 best 1.895 30s
+epoch 21/60 loss 2.716 val found 0.984 tight 0.819 best 1.895 29s
+epoch 22/60 loss 2.712 val found 0.969 tight 0.803 best 1.895 29s
+epoch 23/60 loss 2.701 val found 0.987 tight 0.885 best 1.895 29s
+epoch 24/60 loss 2.660 val found 0.984 tight 0.861 best 1.895 29s
+epoch 25/60 loss 2.655 val found 0.979 tight 0.882 best 1.895 29s
+epoch 26/60 loss 2.656 val found 0.990 tight 0.903 best 1.895 29s
+epoch 27/60 loss 2.654 val found 0.990 tight 0.895 best 1.895 29s
+epoch 28/60 loss 2.627 val found 0.984 tight 0.853 best 1.895 30s
+epoch 29/60 loss 2.630 val found 0.987 tight 0.843 best 1.895 29s
+epoch 30/60 loss 2.610 val found 0.990 tight 0.843 best 1.895 29s
+epoch 31/60 loss 2.605 val found 0.984 tight 0.911 best 1.895 29s
+epoch 32/60 loss 2.585 val found 0.987 tight 0.895 best 1.895 29s
+epoch 33/60 loss 2.592 val found 0.987 tight 0.903 best 1.895 30s
+epoch 34/60 loss 2.578 val found 0.990 tight 0.929 best 1.919 30s
+epoch 35/60 loss 2.549 val found 0.990 tight 0.913 best 1.919 30s
+epoch 36/60 loss 2.532 val found 0.984 tight 0.911 best 1.919 30s
+epoch 37/60 loss 2.522 val found 0.990 tight 0.916 best 1.919 30s
+epoch 38/60 loss 2.536 val found 0.992 tight 0.934 best 1.927 32s
+epoch 39/60 loss 2.516 val found 0.992 tight 0.921 best 1.927 31s
+epoch 40/60 loss 2.519 val found 0.990 tight 0.913 best 1.927 31s
+epoch 41/60 loss 2.495 val found 0.992 tight 0.898 best 1.927 30s
+epoch 42/60 loss 2.498 val found 0.995 tight 0.913 best 1.927 30s
+epoch 43/60 loss 2.497 val found 0.995 tight 0.908 best 1.927 30s
+epoch 44/60 loss 2.477 val found 0.995 tight 0.921 best 1.927 30s
+epoch 45/60 loss 2.457 val found 0.987 tight 0.879 best 1.927 32s
+epoch 46/60 loss 2.761 val found 0.992 tight 0.885 best 1.927 34s
+epoch 47/60 loss 2.729 val found 0.990 tight 0.921 best 1.927 33s
+epoch 48/60 loss 2.769 val found 0.995 tight 0.906 best 1.927 32s
+epoch 49/60 loss 2.728 val found 0.995 tight 0.903 best 1.927 33s
+epoch 50/60 loss 2.735 val found 0.992 tight 0.927 best 1.927 33s
+epoch 51/60 loss 2.695 val found 0.995 tight 0.934 best 1.929 33s
+epoch 52/60 loss 2.701 val found 0.995 tight 0.940 best 1.934 33s
+epoch 53/60 loss 2.688 val found 0.995 tight 0.921 best 1.934 31s
+epoch 54/60 loss 2.696 val found 0.997 tight 0.937 best 1.934 31s
+epoch 55/60 loss 2.682 val found 0.997 tight 0.932 best 1.934 33s
+epoch 56/60 loss 2.686 val found 0.997 tight 0.932 best 1.934 32s
+epoch 57/60 loss 2.681 val found 0.997 tight 0.929 best 1.934 31s
+epoch 58/60 loss 2.667 val found 0.997 tight 0.924 best 1.934 32s
+epoch 59/60 loss 2.662 val found 0.997 tight 0.916 best 1.934 32s
+epoch 60/60 loss 2.687 val found 0.992 tight 0.934 best 1.934 31s
+TRAINING DONE

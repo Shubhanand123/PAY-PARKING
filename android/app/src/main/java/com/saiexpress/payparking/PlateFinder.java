@@ -16,9 +16,11 @@ import java.util.Collections;
 
 
 /**
- * Finds the number plate in a camera picture (YOLOX-nano, 224 x 224, Apache-2.0, trained by us on Indian plate photos:
- * training/scripts/yolox_train.py). Tested on the 163 test plates: found 98.8% (old YOLOv9-t 256: 95.7%), tight box 95.7%
- * (old 79.3%), 2.6x faster on a CPU. The old model's output format still works if its file is put back.
+ * Finds the number plate in a camera picture (YOLOX-nano, 160 x 160, Apache-2.0, trained by us on Indian plate photos:
+ * training/scripts/yolox_train.py, fine-tuned from the 224 finder; 3.25). Tested on the 163 test plates (TFLite, as the app
+ * runs it): found 98.8%, tight box 95.7% (same as the 224 finder), whole chain finder -> corners -> reader exact 81.2% straight /
+ * 77.9% turned / 70.1% moving (224: 81.8 / 75.3 / 70.8), 2.3x faster (2.9 vs 6.5 ms per frame on one CPU thread).
+ * The input size is read from the model, so the 224 file (training/models/tflite) still works if it is put back.
  * Runs on the CPU (all cores). Protected by a crash guard: if it ever takes the app down, it stays off on that phone.
  * Returns the plate box in the picture's own pixels, so the text reader only has to read that small box.
  */
@@ -32,7 +34,7 @@ final class PlateFinder {
 
     private final org.tensorflow.lite.Interpreter tfl;
     final String engine; // shown in the timing line
-    private final int SIZE; // from the model: 224 (YOLOX) or 256 (old YOLOv9)
+    private final int SIZE; // from the model: 160 (YOLOX, 3.25+) or 224
     private final Bitmap board;
     private final Canvas canvas;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -67,9 +69,9 @@ final class PlateFinder {
 
     private PlateFinder(Context context) throws Exception {
         GUARD.step(context, "model load");
-        tfl = Tfl.open(context, "models/plate_finder_224.tflite");
+        tfl = Tfl.open(context, "models/plate_finder_160.tflite");
         engine = "TFLite";
-        int[] shape = tfl.getInputTensor(0).shape(); // [1, 224, 224, 3]
+        int[] shape = tfl.getInputTensor(0).shape(); // [1, 160, 160, 3]
         SIZE = shape[1];
         int[] outShape = tfl.getOutputTensor(0).shape();
         rows = new float[outShape[0]][outShape[1]];

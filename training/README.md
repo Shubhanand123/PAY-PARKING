@@ -83,3 +83,18 @@ frame), so test numbers flatter the reader; `UNSEEN_ONLY=labels/train.csv pipeli
 - CCPD (MIT, ~40k photos with exact corners) added to the corner model: corner error 2.8% vs 2.2-2.4% before -> not kept.
   Finder with CCPD: 18 min per epoch on that pod; stopped after 3 epochs (val below the current finder) -> not kept.
 - Downloads: Mendeley refuses Runpod machines (502 / JSON pointer); `NPDS_URL` = the S3 file it points to works.
+
+
+## 29 Nov 2026: plate finder at 160 x 160 (app 3.25)
+YOLOX-nano fine-tuned at 160 from the 224 finder (`finder160.sh`, 60 epochs, 1 x RTX 4090, $0.46), exported with
+`finder_tflite.py` (onnx2tf, float32, no quantisation; ops all version 1, checked by `tflite_ops.py` against the working
+224 finder and corner model), compared with `finder_tflite_cmp.py` (the app's TFLite models, 1 thread):
+
+| | 224 | 160 |
+|---|---|---|
+| 163 test plates: found / tight | 98.8% / 95.7% | 98.8% / 95.7% |
+| all 1,207 test photos: found / tight | 95.5% / 85.0% | 94.9% / 84.1% |
+| chain exact straight / turned / moving | 81.8 / 75.3 / 70.8% | 81.2 / 77.9 / 70.1% |
+| ms per frame, 1 CPU thread (this machine) | 6.53 | 2.87 (2.28x faster) |
+
+Files: `models/finder_yolox160.pt/.onnx`, `models/tflite/plate_finder_160.tflite`, results `models/finder_yolox160_vs_224.results.json`.

@@ -1,10 +1,11 @@
-plate_finder_224.onnx: YOLOX-nano (Megvii, https://github.com/Megvii-BaseDetection/YOLOX), Apache License 2.0,
-Copyright (c) 2021-2022 Megvii Inc. Fine-tuned by us from the YOLOX-nano COCO weights on:
+plate_finder_160.tflite: YOLOX-nano at 160 x 160 (Megvii, https://github.com/Megvii-BaseDetection/YOLOX), Apache License 2.0,
+Copyright (c) 2021-2022 Megvii Inc. Fine-tuned by us from the YOLOX-nano COCO weights (first at 224, then at 160) on:
  - Mendeley "Indian Number Plate Dataset (IURS) - NPDS" (sxrnr7hwtk), CC BY 4.0
  - Roboflow Universe "Indian Number Plate Detection" (payals-workspace-gz1ub), CC BY 4.0
  - Roboflow Universe "Indian-License-Plate-Merged" (abduls-workspace-qwhgu), CC BY 4.0
  - Roboflow Universe "License-plate-keypoint" (mydataset-zrfok) and "license-plate-keypoint" (raymond-bepag), CC BY 4.0
-Test (163 test plates): plate found 98.8%, tight box 95.7%; 6.0 ms per photo on one CPU thread (old YOLOv9-t 256: 95.7%, 79.3%, 15.5 ms).
+Test (163 test plates): plate found 98.8%, tight box 95.7%; 2.9 ms per photo on one CPU thread (224 version: same accuracy, 6.5 ms;
+old YOLOv9-t 256: 95.7%, 79.3%, 15.5 ms).
 Apache License 2.0: http://www.apache.org/licenses/LICENSE-2.0
 
 plate_corners.onnx: 4-corner plate model, MobileNetV3-small backbone (torchvision, BSD 3-Clause License,
