@@ -7,8 +7,6 @@ import { chime } from './done'
 const hindi = () => { try { return localStorage.getItem('lang') === 'hi' } catch { return false } }
 const inr = (paise: number) => '₹' + Math.round(paise / 100).toLocaleString('en-IN')
 
-// Slow POS machines (the app, or 4 cores / ≤2 GB): a short, simple version — no flying notes, 3D flip or sparks.
-const lite = () => document.documentElement.classList.contains('lite')
 const FLIP_AT = 1450   // ms: coin turns to the tick side
 let open: HTMLDivElement | null = null
 
@@ -43,17 +41,6 @@ export function cashCelebrate(paise: number, plate: string) {
       <p class="cc-plate">${plate}</p>
       <p class="cc-hint">${hindi() ? 'आगे बढ़ने के लिए टैप करें' : 'Tap anywhere to continue'}</p>
     </div>`
-  if (lite()) {
-    el.classList.add('cc-lite')
-    el.innerHTML = `<div class="cc-stage"><div class="cc-lite-tick">✓</div><p class="cc-label">${hindi() ? 'नकद मिला' : 'Cash received'}</p><p class="cc-amt num">${inr(paise)}</p><p class="cc-plate">${plate}</p></div>`
-    document.body.appendChild(el)
-    requestAnimationFrame(() => el.classList.add('cc-on'))
-    chime(); try { navigator.vibrate?.([18, 60, 18]) } catch { /* not allowed */ }
-    const shut = () => { el.remove(); if (open === el) open = null }
-    setTimeout(() => el.addEventListener('pointerdown', shut), 400)
-    setTimeout(shut, 1600)
-    return
-  }
   document.body.appendChild(el)
 
   const amt = el.querySelector('.cc-amt') as HTMLElement

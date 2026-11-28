@@ -1,5 +1,3 @@
-// Slow POS: lighter visuals
-try { if (nativeApp || (navigator.hardwareConcurrency || 8) <= 4 || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 2) document.documentElement.classList.add('lite') } catch { /* keep full */ }
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource/inter/latin-400.css'

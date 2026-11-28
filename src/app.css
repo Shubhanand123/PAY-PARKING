@@ -482,10 +482,3 @@ html,body{background:var(--color-bg-page)}
 .period { inline-size: auto; flex: 0 0 auto; }
 .free-row .btn { white-space: nowrap; flex: none; }
 .pin-field { letter-spacing: .6em; text-align: center; font-size: 1.4rem; }
-
-/* Lite mode (slow POS): simple cash moment, no blur/heavy shadows, short transitions */
-.cash-cel.cc-lite{background:rgba(9,40,25,.96);transition:opacity .12s}
-.cc-lite-tick{width:110px;height:110px;border-radius:50%;background:#1a9e5a;color:#fff;display:grid;place-items:center;font-size:64px;font-weight:800;margin-bottom:14px}
-html.lite *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-html.lite .card,html.lite .gh,html.lite .btn,html.lite .cat,html.lite .oc{box-shadow:none!important}
-html.lite *,html.lite *::before,html.lite *::after{animation-duration:.15s!important;transition-duration:.12s!important}
