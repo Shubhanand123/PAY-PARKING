@@ -17,13 +17,15 @@ apt-get update -qq >/dev/null && apt-get install -y -qq fonts-dejavu-core fonts-
 git clone -q https://github.com/Shubhanand123/pay-parking repo && git -C repo checkout -q $REPO_COMMIT || fail "clone"
 cp -r repo/training/scripts $A/scripts
 pip install -q opencv-python-headless pillow loguru thop tabulate psutil onnx pycocotools > $A/pip.log 2>&1 || fail "pip"
-# reader data: real crops from the repo + synthetic plates
+# reader data: real crops from the repo + synthetic plates (SKIP_OCR=1: finder-only round, not needed)
+if [ -z "$SKIP_OCR" ]; then
 mkdir -p anpr/ocrdata && cat repo/training/data/plates.tgz.part* | tar xzf - -C anpr/ocrdata || fail "plates.tgz"
 tar xzf repo/training/data/nolicence_plates.tgz -C anpr/ocrdata || fail "nolicence_plates.tgz"  # HR-LR side-angle crops (owner's decision)
 [ -n "$KAGGLE" ] && { cat repo/training/data/kaggle.tgz.part* | tar xzf - -C anpr/ocrdata || fail "kaggle.tgz"; log "Kaggle set added"; }
 cp repo/training/models/reader_v4.keras anpr/
 python -I scripts/synth.py $A/anpr/ocrdata ${SYNTH_N:-20000} || fail "synth"
 cmp <(cut -d, -f2 anpr/ocrdata/synth.csv) <(cut -d, -f2 repo/training/labels/synth.csv) && log "synthetic labels identical" || log "synthetic labels differ (fonts?)"
+fi
 # photo data for the finder and the corner model (not needed for a reader-only round)
 if [ -z "$SKIP_PHOTOS" ]; then
 mkdir -p raw; get() {  # up to 4 tries: a server sometimes answers with an error page instead of the zip
