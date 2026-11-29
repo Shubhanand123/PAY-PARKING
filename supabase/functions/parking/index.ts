@@ -328,11 +328,12 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
           dropEarly()
           return reply({ error: 'The customer has just paid on their phone. Check payment status.' }, 409)
         }
-        delete fresh.onlineCheckout
+        parking.retireCheckout(fresh)
       }
       if (fresh.onlineCheckout) {
         dropEarly()
         const order = fresh.onlineCheckout
+        if (!actor && razorpayQrId.test(order.orderId)) return reply({ error: 'Payment is open at the exit counter. Scan the QR shown there, or ask the attendant to switch to your phone.' }, 409)
         if (order.amount !== amount) return reply({ error: 'The amount changed. Refresh this ticket before paying.' }, 409)
         return reply({ order_id: order.orderId, amount: order.amount, currency: order.currency, key_id: razorpay.keyId, link_url: order.linkUrl, upi_qr: order.upiQr, qr_image: order.qrImage })
       }
@@ -420,7 +421,7 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
       if (!fresh || fresh.status !== 'inside' || fresh.onlineCheckout?.orderId !== order.orderId) {
         return reply({ error: 'The ticket changed. Reload it before collecting cash.' }, 409)
       }
-      delete fresh.onlineCheckout
+      parking.retireCheckout(fresh)
       fresh.rev++
       const saved = await saveState(db, version)
       if (saved) return reply({ revision: fresh.rev, snapshot: publishState(saved, actor.role) })
@@ -433,6 +434,14 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
       || typeof razorpay_order_id !== 'string' || !razorpayOrderId.test(razorpay_order_id)
       || typeof razorpay_signature !== 'string' || !razorpaySignature.test(razorpay_signature)) {
       return reply({ error: 'The payment ID, order ID and signature are required.' }, 400)
+    }
+    if (razorpay_order_id !== order?.orderId && ticket.oldCheckouts?.some(o => o.orderId === razorpay_order_id)) {
+      if (!await verifyRazorpaySignature(razorpay.keySecret, razorpay_order_id, razorpay_payment_id, razorpay_signature)) return reply({ error: 'Payment signature or order did not match the parking ticket.' }, 400)
+      const late = await fetchRazorpayPayment(razorpay, razorpay_payment_id)
+      if (late.status !== 'captured' || late.order_id !== razorpay_order_id || late.currency !== 'INR') return reply({ error: 'Razorpay has not confirmed a captured payment yet. Check again in a moment.' }, 409)
+      const done = await settleLate(ticket.id, razorpay_order_id, late.id, late.amount)
+      if (!done) return reply({ error: 'Could not update the ticket. Check payment again.' }, 409)
+      return reply({ success: true, payment_id: late.id, status: done.status, revision: done.rev })
     }
     if (!order || razorpay_order_id !== order.orderId || !await verifyRazorpaySignature(razorpay.keySecret, order.orderId, razorpay_payment_id, razorpay_signature)) {
       return reply({ error: 'Payment signature or order did not match the parking ticket.' }, 400)
@@ -480,6 +489,26 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
     })
   }
   return reply({ error: 'Could not update the ticket. Check payment again before collecting cash.' }, 409)
+}
+
+/** Record money that arrived on a put-aside payment. Closes the gate's QR if the ticket is now paid by phone. */
+async function settleLate(ticketId: string, orderId: string, paymentId: string, amount: number) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { db, version } = await state()
+    const t = db.tickets.find(x => x.id === ticketId)
+    if (!t) return undefined
+    const gateQr = t.onlineCheckout && razorpayQrId.test(t.onlineCheckout.orderId) ? t.onlineCheckout.orderId : undefined
+    const staff = db.staff.find(person => person.id === 'sunil')!
+    let outcome
+    try { outcome = parking.settleLatePayment(db, { ...staff, name: 'Razorpay' }, t, orderId, paymentId, amount) } catch (error) { console.error('Late payment refused: ' + error); return undefined }
+    if (outcome === 'already') return { outcome, status: t.status, rev: t.rev }
+    if (await saveState(db, version)) {
+      console.log(`Late payment ${paymentId} on ${orderId} for ${ticketId}: ${outcome}`)
+      if (outcome === 'recorded' && gateQr && razorpay) await closeRazorpayQr(razorpay, gateQr).catch(() => {})
+      return { outcome, status: t.status, rev: t.rev }
+    }
+  }
+  return undefined
 }
 
 async function hmacHex(secret: string, message: string) {
@@ -553,6 +582,15 @@ async function razorpayWebhook(request: Request, raw: string, body: Record<strin
         console.log(`Payment timing: ${payId} settled from webhook ${String(body?.event)} · ${lag} s after the customer paid`)
         return reply({ ok: true, status: 'settled' })
       }
+    }
+  }
+  // Paid on a payment the ticket had put aside (replaced by the gate's QR, or switched to cash): record it, or flag it for refund.
+  if (orderRef && pay && pay.status === 'captured' && razorpayPaymentId.test(payId) && pay.currency === 'INR' && Number.isSafeInteger(payAmount)) {
+    const { db } = await state()
+    const owner = db.tickets.find(t => t.oldCheckouts?.some(o => o.orderId === orderRef))
+    if (owner && !db.payments.some(p => p.providerPaymentId === payId)) {
+      const done = await settleLate(owner.id, orderRef, payId, payAmount)
+      return reply({ ok: true, status: done ? done.outcome : 'not saved' }, done ? 200 : 500)
     }
   }
   if (typeof qrId !== 'string' || !razorpayQrId.test(qrId)) return reply({ ok: true, ignored: true })

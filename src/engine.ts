@@ -55,6 +55,7 @@ export type Ticket = {
   status: Status
   exitGate?: string; exitBy?: string; exitAt?: number
   onlineCheckout?: OnlineCheckout
+  oldCheckouts?: { orderId: string; amount: number; at: number }[]  // replaced online payments: money that still arrives on them is recorded, never lost
   upiCheck?: { orderId: string; amount: number; at: number; by: string; flagged?: boolean }  // UPI confirmed by the operator; waiting for Razorpay
   billedAt?: number     // time the exit bill was locked
   totalPaise?: number   // full charge for the stay
@@ -493,6 +494,38 @@ export function settleOnlinePayment(db: DB, staff: Staff, ticket: Ticket, orderI
   ticket.receipt = makeReceipt(db, ticket, staff.name)
   log(db, staff, 'payment', `Razorpay ${rupees(order.amount)} received`, ticket.id, order.amount)
   return ticket
+}
+
+/** Put the open online payment aside (it was replaced or switched to cash). If the customer still pays it later, settleLatePayment records it. */
+export function retireCheckout(t: Ticket, now = Date.now()) {
+  const o = t.onlineCheckout
+  if (!o) return
+  t.oldCheckouts = [...(t.oldCheckouts ?? []), { orderId: o.orderId, amount: o.amount, at: now }].slice(-5)
+  delete t.onlineCheckout
+}
+
+/** Money arrived on a payment this ticket had put aside. Still parked: it counts as paid on the phone.
+ *  Already paid, out or cancelled: it is a second payment, shown to the Owner to refund. Returns what happened. */
+export function settleLatePayment(db: DB, staff: Staff, t: Ticket, orderId: string, paymentId: string, amount: number): 'recorded' | 'refund' | 'already' {
+  if (db.payments.some(p => p.providerPaymentId === paymentId) || (db.offlineIssues ?? []).some(i => i.opId === 'late-' + paymentId)) return 'already'
+  const old = t.oldCheckouts?.find(o => o.orderId === orderId)
+  if (!old || old.amount !== amount) throw new Refused('The payment does not match this ticket.')
+  t.oldCheckouts = t.oldCheckouts!.filter(o => o !== old)
+  const now = Date.now()
+  if (t.status === 'inside' && billFor(db, t, now).duePaise > 0) {
+    retireCheckout(t, now) // the gate's QR, if open, is closed by the server; if it is paid anyway, that one is flagged for refund
+    const payment = addPayment(db, t, amount, staff.id, now, 'exit', 'razorpay')
+    payment.by = 'Customer (phone)'
+    payment.providerPaymentId = paymentId
+    t.rev++
+    log(db, staff, 'payment', `Customer paid ${rupees(amount)} on their phone (Razorpay, earlier payment window) · receipt at the exit`, t.id, amount)
+    return 'recorded'
+  }
+  t.rev++
+  db.offlineIssues = [...(db.offlineIssues ?? []), { at: now, opId: 'late-' + paymentId, ticketId: t.id, device: 'Razorpay',
+    text: `${prettyPlate(t.plate)}: paid twice. ${rupees(amount)} also arrived on an earlier phone payment (Razorpay ${paymentId}) after the ticket was already ${t.status === 'inside' ? 'paid' : t.status}. Refund ${rupees(amount)} from the Razorpay dashboard.` }].slice(-500)
+  log(db, staff, 'payment', `Second payment of ${rupees(amount)} (Razorpay ${paymentId}) on an earlier payment window: refund it`, t.id, 0)
+  return 'refund'
 }
 
 /** The operator saw the customer's UPI app say "paid": complete the exit now; the server confirms with Razorpay in the background. */
