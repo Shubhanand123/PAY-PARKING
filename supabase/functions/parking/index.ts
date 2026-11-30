@@ -7,7 +7,7 @@ import {
 import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
 import { anyTicketId } from '../../../src/numbers.ts'
-import { applyOp, offlineTicketId, type OfflineOp } from '../../../src/offline-sync.ts'
+import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-sync.ts'
 import { closeCash } from '../../../src/closing.ts'
 import * as care from '../../../src/complaints.ts'
 import { buildReport, issueReport, REPORTS, sha256, toCsv, validDay, verifyReport, type ReportType } from '../../../src/reports.ts'
@@ -188,6 +188,8 @@ const actions = {
 }
 
 const isInteger = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 100000000
+/** A moment in ms (isInteger stops at 100,000,000, far below a date). */
+const isTime = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 1_600_000_000_000 && value < 4_000_000_000_000
 const isText = (value: unknown) => typeof value === 'string' && value.length <= 500
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -1021,21 +1023,7 @@ Deno.serve(async request => {
       const ops = args[0]
       // Why an offline record cannot be used as it is (undefined = fine). One bad record must never block the others:
       // it is reported to the Owner ("Check these") and taken off the POS's outbox, while the rest are recorded.
-      const why = (op: unknown): string | undefined => {
-        if (!isObject(op)) return 'not a record'
-        const o = op as Record<string, unknown>
-        if (!(typeof o.opId === 'string' && /^[A-Za-z0-9-]{6,40}$/.test(o.opId))) return 'bad record id'
-        if (!['entry', 'cash', 'exit', 'print'].includes(o.kind as string)) return 'unknown kind ' + String(o.kind).slice(0, 20)
-        if (!isInteger(o.at)) return 'no time'
-        if ((o.at as number) < Date.now() - 14 * 24 * 3600_000) return 'older than 14 days (POS clock wrong, or kept offline too long)'
-        if (!(o.staffId === 'ravi' || o.staffId === 'sunil')) return 'unknown gate ' + String(o.staffId).slice(0, 20)
-        if (!(typeof o.ticketId === 'string' && o.ticketId.length <= 30)) return 'bad ticket number'
-        if (o.kind === 'entry' && !(offlineTicketId.test(o.ticketId as string) && typeof o.plate === 'string' && o.plate.length <= 20 && typeof o.category === 'string' && o.category.length <= 30 && typeof o.token === 'string' && /^[a-f0-9]{32}$/.test(o.token))) return 'entry details incomplete'
-        if (o.kind === 'cash' && !isInteger(o.paise)) return 'cash amount missing'
-        if (!(o.what == null || o.what === 'slip' || o.what === 'receipt')) return 'unknown print'
-        if (!(o.device == null || (typeof o.device === 'string' && o.device.length <= 40))) return 'bad POS code'
-        return undefined
-      }
+      const why = (op: unknown) => offlineOpProblem(op, Date.now())
       if (!Array.isArray(ops) || ops.length > 200) return reply({ error: 'Check the offline records and try again.' }, 400)
       const rejected = ops.map(op => ({ op, reason: why(op) })).filter(x => x.reason)
       for (const r of rejected) console.error('Offline record refused: ' + r.reason + ' ' + JSON.stringify(r.op).slice(0, 300))
@@ -1067,7 +1055,7 @@ Deno.serve(async request => {
           const id = typeof o.opId === 'string' ? o.opId.slice(0, 40) : crypto.randomUUID().slice(0, 12)
           if (seen.has(id)) continue
           seen.add(id)
-          const what = [o.kind, o.plate && parking.prettyPlate(String(o.plate).slice(0, 20)), isInteger(o.paise) ? parking.rupees(o.paise as number) : '', isInteger(o.at) ? new Date(o.at as number).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : ''].filter(Boolean).join(' · ')
+          const what = [o.kind, o.plate && parking.prettyPlate(String(o.plate).slice(0, 20)), isInteger(o.paise) ? parking.rupees(o.paise as number) : '', isTime(o.at) ? new Date(o.at as number).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : ''].filter(Boolean).join(' · ')
           issues.push({ at: Date.now(), opId: id, ticketId: typeof o.ticketId === 'string' ? o.ticketId.slice(0, 30) : '?', device: deviceLabel ?? (typeof o.device === 'string' ? o.device.slice(0, 40) : undefined),
             text: `Offline record not recorded (${reason}): ${what}. Enter it again by hand if it was real.` })
         }

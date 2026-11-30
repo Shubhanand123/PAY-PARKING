@@ -82,3 +82,23 @@ export function withPending(db: DB, ops: OfflineOp[]): DB {
   for (const op of ops) applyOp(copy, op, map)
   return copy
 }
+
+const num = (v: unknown, max = 100_000_000) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= max
+const isTime = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 1_600_000_000_000 && v < 4_000_000_000_000
+
+/** Why the server cannot use an offline record as it is (undefined = fine). Shared with the server, so both check the same. */
+export function offlineOpProblem(op: unknown, now: number): string | undefined {
+  if (op === null || typeof op !== 'object' || Array.isArray(op)) return 'not a record'
+  const o = op as Record<string, unknown>
+  if (!(typeof o.opId === 'string' && /^[A-Za-z0-9-]{6,40}$/.test(o.opId))) return 'bad record id'
+  if (!['entry', 'cash', 'exit', 'print'].includes(o.kind as string)) return 'unknown kind ' + String(o.kind).slice(0, 20)
+  if (!isTime(o.at)) return 'no time'
+  if ((o.at as number) < now - 14 * 24 * 3600_000) return 'older than 14 days (POS clock wrong, or kept offline too long)'
+  if (!(o.staffId === 'ravi' || o.staffId === 'sunil')) return 'unknown gate ' + String(o.staffId).slice(0, 20)
+  if (!(typeof o.ticketId === 'string' && o.ticketId.length <= 30)) return 'bad ticket number'
+  if (o.kind === 'entry' && !(offlineTicketId.test(o.ticketId as string) && typeof o.plate === 'string' && o.plate.length <= 20 && typeof o.category === 'string' && o.category.length <= 30 && typeof o.token === 'string' && /^[a-f0-9]{32}$/.test(o.token))) return 'entry details incomplete'
+  if (o.kind === 'cash' && !num(o.paise)) return 'cash amount missing'
+  if (!(o.what == null || o.what === 'slip' || o.what === 'receipt')) return 'unknown print'
+  if (!(o.device == null || (typeof o.device === 'string' && o.device.length <= 40))) return 'bad POS code'
+  return undefined
+}
