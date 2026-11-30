@@ -2,6 +2,7 @@ import {
   capturedQrPayment, closeRazorpayQr, createRazorpayQr, razorpayQrId,
   cancelRazorpayLink, createRazorpayLink, createRazorpayOrder, fetchRazorpayLink, fetchRazorpayPayment, findCapturedPayment, RazorpayServiceError,
   razorpayLinkId, razorpayOrderId, razorpayPaymentId, razorpaySignature, verifyRazorpaySignature,
+  refundRazorpayPayment,
 } from './razorpay.ts'
 import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
@@ -1020,6 +1021,33 @@ Deno.serve(async request => {
         if (saved) return reply({ result: { done: ops.map(op => op.opId), issues: issues.length }, snapshot: publishState(saved, role) })
       }
       return reply({ error: 'Another gate changed the records. Retrying shortly.' }, 409)
+    }
+    // A customer paid twice (an old phone payment window was paid after the ticket was settled): refund it from the dashboard.
+    if (action === 'refundLatePayment') {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can refund.' }, 403)
+      if (!razorpay) return reply({ error: 'Razorpay is not set up.' }, 503)
+      const opId = String(args[0] ?? '')
+      const paymentId = opId.slice(5)
+      if (!opId.startsWith('late-') || !razorpayPaymentId.test(paymentId)) return reply({ error: 'This item has no payment to refund.' }, 400)
+      const before = await state()
+      const issue = (before.db.offlineIssues ?? []).find(i => i.opId === opId)
+      if (!issue || issue.resolved) return reply({ error: 'Already handled.' }, 409)
+      // Never refund money that is counted as a ticket's payment.
+      if (before.db.payments.some(p => p.providerPaymentId === paymentId)) return reply({ error: 'This payment is counted on a ticket. It cannot be refunded here.' }, 409)
+      const pay = await fetchRazorpayPayment(razorpay, paymentId)
+      if (pay.status !== 'captured' || (pay.amount_refunded ?? 0) !== 0) return reply({ error: 'Razorpay shows this payment as ' + (pay.amount_refunded ? 'already refunded' : pay.status) + '.' }, 409)
+      const refund = await refundRazorpayPayment(razorpay, paymentId, pay.amount)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { db, version } = await state()
+        const it = (db.offlineIssues ?? []).find(i => i.opId === opId)
+        if (!it) break
+        it.resolved = true
+        it.text += ` Refunded ${parking.rupees(pay.amount)} (Razorpay ${refund.id}).`
+        db.audit.push({ id: crypto.randomUUID().slice(0, 8), at: Date.now(), by: 'Owner', kind: 'payment', ticketId: it.ticketId, text: `Refunded second payment ${parking.rupees(pay.amount)} (Razorpay ${paymentId}, refund ${refund.id})` } as parking.DB['audit'][number])
+        const saved = await saveState(db, version)
+        if (saved) return reply({ result: { refundId: refund.id, amount: pay.amount }, snapshot: publishState(saved, role) })
+      }
+      return reply({ result: { refundId: refund.id, amount: pay.amount }, warning: 'Refunded at Razorpay, but the note could not be saved. Mark it checked.' })
     }
     if (action === 'resolveOfflineIssue') {
       if (role !== 'owner') return reply({ error: 'Only the Owner can mark these checked.' }, 403)

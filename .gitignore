@@ -11,3 +11,4 @@ dist
 !.env.production
 !.env.demo
 __pycache__/
+dist-function/

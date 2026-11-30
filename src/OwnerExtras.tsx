@@ -191,11 +191,20 @@ export function OfflineChecks({ db }: { db: DB }) {
   return (
     <div className="card stack offline-checks">
       <h2><Ico n="warn" /> Check these <span className="muted">({open.length})</span></h2>
-      <p className="tiny muted">Work done at a gate while it had no internet, which clashed with another gate. Check each one, fix the ticket if needed, then mark it checked.</p>
+      <p className="tiny muted">Things the Owner should check: offline work that clashed with another gate, UPI payments Razorpay never confirmed, and customers who paid twice (Refund sends the second payment back).</p>
       {open.slice(0, 50).map(i => (
         <div key={i.opId} className="free-row">
           <div><b>{i.ticketId}</b><span className="small">{i.text}</span><span className="muted tiny">{fmtDT(i.at)}{i.device ? ` · POS ${i.device}` : ''}</span></div>
-          <button className="btn btn-ghost fit" disabled={busy === i.opId} onClick={async () => { setBusy(i.opId); try { await callParking('resolveOfflineIssue', [i.opId]) } finally { setBusy('') } }}>Mark checked</button>
+          <div className="row-actions">
+            {i.opId.startsWith('late-') && <button className="btn btn-primary fit" disabled={busy === i.opId} onClick={async () => {
+              if (!window.confirm('Refund this second payment to the customer through Razorpay?')) return
+              setBusy(i.opId)
+              try { await callParking('refundLatePayment', [i.opId]); window.alert('Refund started. The customer gets the money in 5–7 working days.') }
+              catch (e) { window.alert(e instanceof Error ? e.message : 'Refund failed. Try again or refund in the Razorpay dashboard.') }
+              finally { setBusy('') }
+            }}>Refund</button>}
+            <button className="btn btn-ghost fit" disabled={busy === i.opId} onClick={async () => { setBusy(i.opId); try { await callParking('resolveOfflineIssue', [i.opId]) } finally { setBusy('') } }}>Mark checked</button>
+          </div>
         </div>))}
     </div>
   )

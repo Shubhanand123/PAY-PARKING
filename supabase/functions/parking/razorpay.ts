@@ -99,6 +99,11 @@ export function fetchRazorpayPayment(credentials: RazorpayCredentials, paymentId
   return request<RazorpayPayment>(credentials, 'payments/' + paymentId)
 }
 
+/** Full refund of a payment (used for a customer who paid twice). */
+export function refundRazorpayPayment(credentials: RazorpayCredentials, paymentId: string, amount: number) {
+  return request<{ id: string; amount: number; status: string }>(credentials, 'payments/' + paymentId + '/refund', { amount, speed: 'normal', notes: { reason: 'Paid twice for the same parking ticket' } })
+}
+
 export async function findCapturedPayment(credentials: RazorpayCredentials, orderId: string) {
   const payments = await request<{ items: RazorpayPayment[] }>(credentials, 'orders/' + orderId + '/payments')
   return payments.items.find(payment => payment.status === 'captured')
