@@ -239,7 +239,17 @@ export function Reports({ db, toast }: { db: DB; toast: Toast }) {
   const [to, setTo] = useState(istDay(now))
   const [busy, setBusy] = useState(false)
   const [sheet, setSheet] = useState<{ report: Report; issued: IssuedReport }>()
-  const preview = useMemo(() => { try { return buildReport(db, type, from, to) } catch (e) { return err(e) } }, [db, type, from, to])
+  const old = api.reachesArchive(db, from) // older dates live in the history tables: the server builds those
+  const local = useMemo(() => { if (old) return undefined; try { return buildReport(db, type, from, to) } catch (e) { return err(e) } }, [db, type, from, to, old])
+  const [remote, setRemote] = useState<Report | string>()
+  useEffect(() => {
+    if (!old) return
+    let alive = true
+    setRemote(undefined)
+    api.previewReport(type, from, to).then(r => { if (alive) setRemote(r) }).catch(e => { if (alive) setRemote(err(e)) })
+    return () => { alive = false }
+  }, [old, type, from, to])
+  const preview = old ? remote ?? 'Loading older records…' : local!
   const name = `SKC-${type}-${from}${to !== from ? '_' + to : ''}.csv`
   useEffect(() => {
     if (!sheet) return

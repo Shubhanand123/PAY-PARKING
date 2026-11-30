@@ -30,6 +30,12 @@ export const setComplaintStatus = (id: string, status: care.ComplaintStatus) =>
   ownerAction('setComplaintStatus', [id, status], (db, s) => care.setComplaintStatus(db, s, id, status))
 
 /** Build a report and register its check code. The server builds it from its own records. */
+/** Report preview for dates older than the live records: built by the server from the history tables. */
+export async function previewReport(type: ReportType, from: string, to: string): Promise<Report> {
+  return (await callParking<Report>('previewReport', [type, from, to])).result
+}
+export const reachesArchive = (db: engine.DB, from: string) => apiEnabled && !!db.archivedBefore && Date.parse(from + 'T00:00:00+05:30') < db.archivedBefore
+
 export async function issueReport(type: ReportType, from: string, to: string): Promise<{ issued: IssuedReport; report: Report }> {
   if (apiEnabled) return (await callParking<{ issued: IssuedReport; report: Report }>('issueReport', [type, from, to])).result
   const db = engine.load()

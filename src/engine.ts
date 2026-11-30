@@ -99,6 +99,7 @@ export type DB = {
   freeVehicles?: FreeVehicle[]
   offlineIssues?: { at: number; opId: string; ticketId: string; device?: string; text: string; resolved?: boolean }[]  // offline work the Owner should check
   offlineSeen?: string[]   // op ids already recorded (latest 3000)
+  archivedBefore?: number  // finished tickets, their payments and the log before this time live only in the history tables (nightly trim)
   gateLock?: boolean       // Owner: gates work only on approved POS machines
   cashCloses?: CashClose[] // day closing: cash counted against what the records expect (src/closing.ts)
   complaints?: Complaint[] // customer complaints (src/complaints.ts). Owner only: never sent to the gates.

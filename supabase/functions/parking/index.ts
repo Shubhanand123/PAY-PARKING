@@ -604,6 +604,32 @@ async function razorpayWebhook(request: Request, raw: string, body: Record<strin
   return reply({ ok: true, status: result.status })
 }
 
+/** A ticket no longer in the live records (nightly trim), with its payments, from the history tables. */
+async function archivedTicket(token: string) {
+  const [row] = await database<Array<{ data: parking.Ticket }>>('parking_ticket_history?select=data&limit=1&token=eq.' + token)
+  if (!row) return undefined
+  const payments = await database<Array<{ data: parking.Payment }>>('parking_payment_history?select=data&order=at.asc&ticket_id=eq.' + encodeURIComponent(row.data.id))
+  return { ticket: row.data, payments: payments.map(p => p.data) }
+}
+
+/** For reports reaching back before the live window: add the archived tickets, payments and log of those days. */
+async function withHistory(db: parking.DB, from: string, to: string): Promise<parking.DB> {
+  const start = Date.parse(from + 'T00:00:00+05:30'), end = Date.parse(to + 'T00:00:00+05:30') + 86400_000
+  if (!db.archivedBefore || start >= db.archivedBefore) return db
+  const lo = new Date(start - 31 * 86400_000).toISOString(), hi = new Date(Math.min(end, db.archivedBefore) + 86400_000).toISOString()
+  const [tickets, payments, events] = await Promise.all([
+    database<Array<{ data: parking.Ticket }>>(`parking_ticket_history?select=data&entry_at=gte.${lo}&entry_at=lt.${hi}&limit=100000`),
+    database<Array<{ data: parking.Payment }>>(`parking_payment_history?select=data&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&limit=100000`),
+    database<Array<{ event_id: string; at_ms: number; actor: string; kind: string; ticket_id: string | null; text: string; amount_paise: number | null }>>(
+      `parking_events?select=event_id,at_ms,actor,kind,ticket_id,text,amount_paise&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&order=seq.asc&limit=100000`),
+  ])
+  const t = new Map(tickets.map(r => [r.data.id, r.data])); for (const x of db.tickets) t.set(x.id, x)
+  const p = new Map(payments.map(r => [r.data.id, r.data])); for (const x of db.payments) p.set(x.id, x)
+  const a = new Map(events.map(e => [e.event_id, { id: e.event_id, at: Number(e.at_ms), by: e.actor, kind: e.kind, ticketId: e.ticket_id ?? undefined, text: e.text, amountPaise: e.amount_paise ?? undefined } as parking.DB['audit'][number]]))
+  for (const x of db.audit) a.set(x.id, x)
+  return { ...db, tickets: [...t.values()], payments: [...p.values()], audit: [...a.values()].sort((x, y) => x.at - y.at) }
+}
+
 /** The ticket page: only this ticket, its payments and rate, the customer's own complaints (no internal notes). */
 function customerView(db: parking.DB, ticket: parking.Ticket) {
   const { plate, entryBy, exitBy, cancelledBy, cancelReason, ...safeTicket } = ticket
@@ -672,6 +698,11 @@ Deno.serve(async request => {
       if (typeof args[0] !== 'string' || !/^[a-f0-9]{32}$/.test(args[0])) return reply({ error: 'Ticket not found.' }, 404)
       const [current] = await read()
       const ticket = current?.db.tickets.find(item => item.token === args[0])
+      if (!ticket && current) {
+        // Older than the live window: read it from the permanent history (read-only page).
+        const old = await archivedTicket(args[0]).catch(() => undefined)
+        if (old) return reply({ db: customerView({ ...current.db, payments: old.payments }, old.ticket) })
+      }
       if (!ticket) return reply({ error: 'Ticket not found.' }, 404)
       return reply({ db: customerView(current.db, ticket) })
     }
@@ -923,14 +954,19 @@ Deno.serve(async request => {
       if (!changed.length) return reply({ error: 'This gate device is already inactive or unavailable.' }, 409)
       return reply({ result: true })
     }
-    if (['ticketHistory', 'vehicleHistory', 'searchHistory', 'issueReport', 'complaintPhoto'].includes(action)) {
+    if (['ticketHistory', 'vehicleHistory', 'searchHistory', 'issueReport', 'complaintPhoto', 'previewReport'].includes(action)) {
       if (role !== 'owner') return reply({ error: 'Only the Owner can see this.' }, 403)
+      if (action === 'previewReport') {
+        const [type, from, to] = args
+        if (!Object.hasOwn(REPORTS, type as string) || !validDay(from) || !validDay(to)) return reply({ error: 'Choose a report and dates.' }, 400)
+        return reply({ result: buildReport(await withHistory((await state()).db, from, to), type as ReportType, from, to) })
+      }
       if (action === 'issueReport') {
         const [type, from, to] = args
         if (!Object.hasOwn(REPORTS, type as string) || !validDay(from) || !validDay(to)) return reply({ error: 'Choose a report and dates.' }, 400)
         for (let attempt = 0; attempt < 5; attempt++) {
           const { db, version } = await state()
-          const report = buildReport(db, type as ReportType, from, to)
+          const report = buildReport(await withHistory(db, from as string, to as string), type as ReportType, from, to)
           const issued = issueReport(db, { id: 'owner', name: signedIn?.app_metadata?.parking_label ?? 'Owner', role: 'owner', gate: 'Office' }, type as ReportType, from, to, await sha256(toCsv(report)))
           const saved = await saveState(db, version)
           if (saved) return reply({ result: { issued, report }, snapshot: publishState(saved, role) })
