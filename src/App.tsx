@@ -7,6 +7,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useDB, useNow, Ico, Toast } from './ui'
 import { Entry, Exit, Customer } from './Gate'
 import { PlateScanner } from './PlateScanner'
+import { drawWindmill } from './code93'
 // The Owner dashboard loads only when it is opened, so the gate screens start faster.
 const Owner = lazy(() => import('./Owner').then(m => ({ default: m.Owner })))
 
@@ -358,10 +359,38 @@ function PrinterTest() {
     try { add('Direct print: ' + JSON.stringify(await PlateReader.printImage({ image: c.toDataURL('image/png') }))) }
     catch (e) { add('Direct print failed: ' + String((e as Error)?.message ?? e)) }
   }
+  // Windmill barcode trial (Code 93 on 4 sides around the SKC logo): print it, then scan it with the POS scanner below.
+  const WM = 'SKC-00142-7'
+  const windmill = async () => {
+    const logo = await new Promise<HTMLImageElement | undefined>(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(undefined); i.src = 'skc.png' })
+    const c = document.createElement('canvas'); c.width = 384; c.height = 470
+    const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, 384, 470); g.fillStyle = '#000'
+    g.font = 'bold 24px sans-serif'; g.textAlign = 'center'; g.fillText('Windmill barcode test', 192, 30)
+    drawWindmill(g, 192, 222, WM, logo)
+    g.fillStyle = '#000'; g.font = 'bold 26px sans-serif'; g.fillText(WM, 192, 434); g.font = '16px sans-serif'; g.fillText('Scan from all 4 sides', 192, 460)
+    return c
+  }
+  const printWindmill = async () => {
+    const c = await windmill()
+    try { add('Windmill print: ' + JSON.stringify(await PlateReader.printImage({ image: c.toDataURL('image/png') }))) }
+    catch (e) { add('Windmill print failed: ' + String((e as Error)?.message ?? e)) }
+  }
+  const [shown, setShown] = useState('')
+  const [scans, setScans] = useState<string[]>([])
+  const [typed, setTyped] = useState('')
+  const onScanned = (v: string) => { const t = v.trim(); if (t) setScans(l => [`${new Date().toLocaleTimeString()}  ${t === WM ? '✓ correct' : '✗ wrong'}  "${t}"`, ...l].slice(0, 20)); setTyped('') }
   useEffect(() => { void info() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   return <main className="screen"><div className="content" style={{ paddingTop: 16 }}><section className="card stack">
     <h2>Printer test</h2>
     <button className="btn btn-primary btn-xl" onClick={() => void test()}>Print a test line</button>
+    <h3 style={{ margin: '8px 0 0' }}>Windmill barcode (trial)</h3>
+    <button className="btn btn-primary" onClick={() => void printWindmill()}>Print windmill barcode</button>
+    <button className="btn btn-ghost" onClick={async () => setShown(shown ? '' : (await windmill()).toDataURL('image/png'))}>{shown ? 'Hide' : 'Show'} on screen (to test a phone camera)</button>
+    {shown && <img src={shown} alt="Windmill barcode" style={{ width: 384, maxWidth: '100%', imageRendering: 'pixelated', background: '#fff', alignSelf: 'center' }} />}
+    <label className="stack" style={{ gap: 4 }}><span className="small">Tap here, then scan the printed barcode with the POS scanner (turn the slip each time):</span>
+      <input className="field" value={typed} onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onScanned(typed) } }} placeholder="Scanner result appears here" autoComplete="off" />
+    </label>
+    {scans.length > 0 && <pre style={{ whiteSpace: 'pre-wrap', fontSize: 13, margin: 0 }}>{scans.join('\n')}</pre>}
     <button className="btn btn-ghost" onClick={() => void info()}>Check printer again</button>
     <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, margin: 0 }}>{lines.join('\n') || 'Checking…'}</pre>
     <a className="link" href="#/entry">Back to Entry</a>
