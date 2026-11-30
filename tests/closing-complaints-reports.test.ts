@@ -110,7 +110,8 @@ test('reports: GST split adds up, CSV is formula-safe, check code verifies', asy
   assert.equal(pay.rows.length, 2)
   assert.ok(pay.columns.includes('CGST 9% (₹)'))
   assert.equal(pay.totals.find(t => t[0] === 'Total')?.[1], '₹140')
-  const veh = buildReport(db, 'vehicles', day, day)
+  // entries were 3 and 5 hours ago: just after midnight (IST) they fall on the day before
+  const veh = buildReport(db, 'vehicles', istDay(Date.now() - 6 * HOUR), day)
   assert.equal(veh.rows.length, 1)
   assert.equal(veh.rows[0][2], '2')
   assert.throws(() => buildReport(db, 'tickets', day, '2020-01-01'), /valid date range/)
