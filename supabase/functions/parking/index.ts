@@ -833,7 +833,8 @@ Deno.serve(async request => {
     }
     // Training data: the plate picture from a scan, what the scanner read, and the plate the operator saved.
     if (action === 'saveScan') {
-      if (!['entry', 'both', 'owner', 'open'].includes(role)) return reply({ error: 'This device cannot save scans.' }, 403)
+      // Approved POS machines and the Owner only (a gate without a device key still works; its scan picture is just not kept).
+      if (!['entry', 'both', 'owner'].includes(role)) return reply({ error: 'This device cannot save scans.' }, 403)
       const [ticketId, read, image] = args
       if (typeof ticketId !== 'string' || !anyTicketId.test(ticketId) || typeof read !== 'string' || !/^[A-Z0-9]{0,20}$/.test(read)
         || typeof image !== 'string' || image.length > 90_000 || !/^[A-Za-z0-9+/=]+$/.test(image)) return reply({ error: 'Invalid scan.' }, 400)
