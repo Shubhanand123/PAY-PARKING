@@ -847,6 +847,10 @@ async function handle(request: Request): Promise<Response> {
     } else if (openAccess && !request.headers.get('X-Device-Key')) {
       role = 'open'
       deviceLabel = undefined
+      // Counted so the Owner can see when no gate uses the website without a device key any more.
+      // Only the action and a short one-way tag of the caller (not the IP itself) are logged.
+      const tag = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('parker-open|' + ip)))).slice(0, 8)
+      console.info('open-access ' + action + ' ' + tag)
     } else {
       const key = request.headers.get('X-Device-Key') ?? ''
       if (!/^[a-f0-9]{64}$/.test(key)) return reply({ error: 'Sign in to continue.' }, 401)

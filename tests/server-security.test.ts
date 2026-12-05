@@ -113,3 +113,13 @@ test('limits: one caller flooding the server is told to wait, and Razorpay is ne
   const hook = await handler(new Request('https://parking.test/functions/v1/parking/razorpay-webhook', { method: 'POST', headers: { 'cf-connecting-ip': '192.0.2.51' }, body: '{}' }))
   assert.notEqual(hook.status, 429, 'payment news from Razorpay is always read')
 })
+
+test('calls without a device key are counted in the log, without the caller IP', async () => {
+  const lines: string[] = []
+  const info = console.info
+  console.info = (...parts: unknown[]) => { lines.push(parts.join(' ')) }
+  try { await call('snapshot', [], { from: '100.64.1.2' }) } finally { console.info = info }
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /^open-access snapshot [0-9a-f]{8}$/)
+  assert.ok(!lines[0].includes('100.64.1.2'))
+})
