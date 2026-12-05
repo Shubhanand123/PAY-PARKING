@@ -20,8 +20,15 @@ const keySecret = Deno.env.get('RAZORPAY_KEY_SECRET')
 const razorpay = keyId && keySecret ? { keyId, keySecret } : undefined
 // Temporary: while PARKING_OPEN_ACCESS=true, requests without a login or device key get full access (role 'open').
 const openAccess = Deno.env.get('PARKING_OPEN_ACCESS') === 'true'
+// Which web pages may call this server: the live site (also what the POS app loads), its Cloudflare preview
+// copies, the test APK (https://localhost) and a developer's own computer. Extra ones (e.g. a staging site)
+// come from PARKING_ALLOWED_ORIGINS, comma separated. Calls with no Origin (Razorpay, scheduled jobs) are not web pages.
+const extraOrigins = (Deno.env.get('PARKING_ALLOWED_ORIGINS') ?? '').split(',').map(o => o.trim()).filter(Boolean)
+function allowedOrigin(origin: string) {
+  return origin === 'https://pay-parking-ekb.pages.dev' || /^https:\/\/[a-z0-9-]+\.pay-parking-ekb\.pages\.dev$/.test(origin)
+    || origin === 'https://localhost' || /^http:\/\/localhost:\d{2,5}$/.test(origin) || extraOrigins.includes(origin)
+}
 const headers = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'content-type, x-device-key, authorization',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Max-Age': '86400', // the browser remembers permission for a day: no extra round trip before each call
@@ -670,7 +677,7 @@ async function tidyComplaints() {
   }
 }
 
-Deno.serve(async request => {
+async function handle(request: Request): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
   try {
@@ -1145,4 +1152,16 @@ Deno.serve(async request => {
     if (error instanceof parking.Refused) return reply({ error: error.message }, 409)
     return reply({ error: 'Parking server unavailable. Check the connection before retrying.' }, 503)
   }
+}
+
+Deno.serve(async request => {
+  const origin = request.headers.get('Origin')
+  // A page from another website: refused before anything is read or changed (preflight included).
+  if (origin && !allowedOrigin(origin)) {
+    return Response.json({ error: 'Not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store', Vary: 'Origin' } })
+  }
+  const response = await handle(request)
+  if (origin) response.headers.set('Access-Control-Allow-Origin', origin)
+  response.headers.set('Vary', 'Origin')
+  return response
 })

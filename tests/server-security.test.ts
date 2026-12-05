@@ -51,3 +51,38 @@ test('scan pictures are kept only from approved POS machines', async () => {
   assert.equal(response.status, 403)
   assert.equal(stored.length, 0, 'nothing stored')
 })
+
+test('only our own pages may call the server from a browser', async () => {
+  for (const origin of ['https://pay-parking-ekb.pages.dev', 'https://a1b2c3d4.pay-parking-ekb.pages.dev', 'https://localhost', 'http://localhost:5173']) {
+    const response = await call('snapshot', [], { origin })
+    assert.equal(response.status, 200, origin)
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin, 'echoes ' + origin)
+    assert.match(response.headers.get('Vary') ?? '', /Origin/)
+  }
+  for (const origin of ['https://evil.example', 'https://pay-parking-ekb.pages.dev.evil.example', 'http://pay-parking-ekb.pages.dev', 'null', 'capacitor://evil']) {
+    const response = await call('snapshot', [], { origin })
+    assert.equal(response.status, 403, origin)
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), null, 'no permission for ' + origin)
+    assert.equal(response.body.snapshot, undefined, 'no records for ' + origin)
+  }
+  const before = snapshot.version
+  const write = await call('recordExit', [ticket.id], { origin: 'https://evil.example', contentType: 'text/plain' })
+  assert.equal(write.status, 403, 'a plain form-style post from another site changes nothing')
+  assert.equal(snapshot.version, before)
+})
+
+test('browser permission check (preflight)', async () => {
+  const ok = await call('', [], { method: 'OPTIONS' })
+  assert.equal(ok.status, 204)
+  assert.equal(ok.headers.get('Access-Control-Allow-Origin'), 'https://pay-parking-ekb.pages.dev')
+  assert.match(ok.headers.get('Access-Control-Allow-Headers') ?? '', /x-device-key/)
+  const bad = await call('', [], { method: 'OPTIONS', origin: 'https://evil.example' })
+  assert.equal(bad.status, 403)
+  assert.equal(bad.headers.get('Access-Control-Allow-Origin'), null)
+})
+
+test('calls without an Origin (Razorpay, scheduled jobs) still work, without a browser permission header', async () => {
+  const response = await call('snapshot', [], { origin: '' })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), null)
+})
