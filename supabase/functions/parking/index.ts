@@ -11,6 +11,7 @@ import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-
 import { closeCash } from '../../../src/closing.ts'
 import * as care from '../../../src/complaints.ts'
 import { buildReport, issueReport, REPORTS, sha256, toCsv, validDay, verifyReport, type ReportType } from '../../../src/reports.ts'
+import { gateView } from '../../../src/gate-view.ts'
 
 const endpoint = Deno.env.get('SUPABASE_URL')!
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -259,7 +260,8 @@ async function state() {
 function publishState(current: State, role: string) {
   const { offlineSeen: _seen, ...all } = current.db
   const { complaints: _c, ratings: _r, reports: _p, cashCloses: _k, ...gate } = all
-  const db = role === 'owner' ? all : gate
+  // Gates get only recent tickets (src/gate-view.ts); the Owner gets everything.
+  const db = role === 'owner' ? all : gateView(gate as parking.DB, Date.now())
   return { ...current, role, db: { ...db, razorpayEnabled: Boolean(razorpay), razorpayTest: Boolean(razorpay?.keyId.startsWith('rzp_test_')) } as parking.DB }
 }
 
