@@ -677,6 +677,33 @@ async function tidyComplaints() {
   }
 }
 
+// ---------- request limits ----------
+// Counted per caller IP inside each running copy of this server (approximate, no database trip).
+// Far above real use: a whole site behind one Wi-Fi (5 POS polling every 5 s plus the Owner every 2 s) is about 150 a minute.
+const LIMITS = {
+  any: { max: Number(Deno.env.get('PARKING_LIMIT_PER_MIN') ?? 600), ms: 60_000 },
+  signIn: { max: 10, ms: 60_000 },        // PIN, setup and recovery codes
+  customerWrite: { max: 10, ms: 60_000 }, // ratings, complaints, messages from the ticket page
+  publicRead: { max: 120, ms: 60_000 },   // ticket page, report check, business details
+  scansPerDay: { max: 400, ms: 86_400_000 },
+}
+const SCANS_PER_DAY_ALL = 3000 // all POS machines together, counted in the database
+const buckets = new Map<string, { start: number; n: number }>()
+function overLimit(key: string, { max, ms }: { max: number; ms: number }) {
+  const now = Date.now()
+  if (buckets.size > 20_000) for (const [k, b] of buckets) if (now - b.start >= 86_400_000 || (!k.startsWith('scan|') && now - b.start >= 60_000)) buckets.delete(k)
+  const bucket = buckets.get(key)
+  if (!bucket || now - bucket.start >= ms) { buckets.set(key, { start: now, n: 1 }); return false }
+  return ++bucket.n > max
+}
+const callerIp = (request: Request) => request.headers.get('cf-connecting-ip') ?? request.headers.get('x-real-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'unknown'
+const tooMany = (seconds: number) => Response.json({ error: 'Too many requests. Wait a moment and try again.' }, { status: 429, headers: { ...headers, 'Retry-After': String(seconds) } })
+const actionLimit: Record<string, keyof typeof LIMITS> = {
+  ownerPinKey: 'signIn', redeemOwnerCode: 'signIn', redeemPosCode: 'signIn', pairPosDevice: 'signIn',
+  customerRate: 'customerWrite', customerComplaint: 'customerWrite', customerMessage: 'customerWrite',
+  customer: 'publicRead', verifyReport: 'publicRead', publicInfo: 'publicRead',
+}
+
 async function handle(request: Request): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
@@ -699,6 +726,8 @@ async function handle(request: Request): Promise<Response> {
     const action = isPaymentRoute(subroute) ? subroute : body?.action
     const args = isPaymentRoute(subroute) ? [] : body?.args
     if (typeof action !== 'string' || !Array.isArray(args)) return reply({ error: 'Invalid request.' }, 400)
+    const ip = callerIp(request)
+    if (Object.hasOwn(actionLimit, action) && overLimit(action + '|' + ip, LIMITS[actionLimit[action]])) return tooMany(60)
     if (isPaymentRoute(action) && (!body || typeof body !== 'object' || Array.isArray(body))) {
       return reply({ error: 'Send a JSON payment request.' }, 400)
     }
@@ -842,6 +871,10 @@ async function handle(request: Request): Promise<Response> {
     if (action === 'saveScan') {
       // Approved POS machines and the Owner only (a gate without a device key still works; its scan picture is just not kept).
       if (!['entry', 'both', 'owner'].includes(role)) return reply({ error: 'This device cannot save scans.' }, 403)
+      if (overLimit('scan|' + ip, LIMITS.scansPerDay)) return tooMany(3600)
+      const dayStart = new Date(Date.now() - 86_400_000).toISOString()
+      const today = await database<Array<{ id: unknown }>>('parking_scans?select=id&limit=' + (SCANS_PER_DAY_ALL + 1) + '&created_at=gte.' + encodeURIComponent(dayStart))
+      if (today.length > SCANS_PER_DAY_ALL) return tooMany(3600)
       const [ticketId, read, image] = args
       if (typeof ticketId !== 'string' || !anyTicketId.test(ticketId) || typeof read !== 'string' || !/^[A-Z0-9]{0,20}$/.test(read)
         || typeof image !== 'string' || image.length > 90_000 || !/^[A-Za-z0-9+/=]+$/.test(image)) return reply({ error: 'Invalid scan.' }, 400)
@@ -1159,6 +1192,12 @@ Deno.serve(async request => {
   // A page from another website: refused before anything is read or changed (preflight included).
   if (origin && !allowedOrigin(origin)) {
     return Response.json({ error: 'Not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store', Vary: 'Origin' } })
+  }
+  const webhook = new URL(request.url).pathname.endsWith('/razorpay-webhook')
+  if (!webhook && request.method !== 'OPTIONS' && overLimit('any|' + callerIp(request), LIMITS.any)) {
+    const limited = tooMany(60)
+    if (origin) limited.headers.set('Access-Control-Allow-Origin', origin)
+    return limited
   }
   const response = await handle(request)
   if (origin) response.headers.set('Access-Control-Allow-Origin', origin)

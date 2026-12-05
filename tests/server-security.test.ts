@@ -86,3 +86,30 @@ test('calls without an Origin (Razorpay, scheduled jobs) still work, without a b
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), null)
 })
+
+test('limits: sign-in codes and ticket-page messages are slowed down per caller', async () => {
+  const from = '203.0.113.7'
+  const tries = []
+  for (let i = 0; i < 12; i++) tries.push((await call('ownerPinKey', ['+919800000000', '1234'], { from })).status)
+  assert.ok(tries.slice(0, 10).every(s => s !== 429), 'the first 10 tries are answered normally')
+  assert.equal(tries.at(-1), 429, 'then: wait a minute')
+  const other = await call('ownerPinKey', ['+919800000000', '1234'], { from: '203.0.113.8' })
+  assert.notEqual(other.status, 429, 'another caller is not affected')
+  const limited = await call('ownerPinKey', ['+919800000000', '1234'], { from })
+  assert.equal(limited.headers.get('Retry-After'), '60')
+  assert.equal(limited.headers.get('Access-Control-Allow-Origin'), 'https://pay-parking-ekb.pages.dev', 'the page can still read the message')
+})
+
+test('limits: a busy site behind one Wi-Fi is never slowed down', async () => {
+  // 5 POS polling every 5 s and the Owner every 2 s for a minute, plus 40 gate actions: about 130 requests.
+  const from = '198.51.100.20'
+  for (let i = 0; i < 130; i++) assert.equal((await call('snapshot', [], { from })).status, 200)
+})
+
+test('limits: one caller flooding the server is told to wait, and Razorpay is never limited', async () => {
+  const statuses: number[] = []
+  for (let i = 0; i < 620; i++) statuses.push((await call('snapshot', [], { from: '192.0.2.51' })).status)
+  assert.equal(statuses.indexOf(429), 600, 'request 601 in the same minute waits')
+  const hook = await handler(new Request('https://parking.test/functions/v1/parking/razorpay-webhook', { method: 'POST', headers: { 'cf-connecting-ip': '192.0.2.51' }, body: '{}' }))
+  assert.notEqual(hook.status, 429, 'payment news from Razorpay is always read')
+})
