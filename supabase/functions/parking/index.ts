@@ -759,6 +759,11 @@ Deno.serve(async request => {
       const found = verifyReport((await state()).db, args[0])
       return found ? reply({ result: found }) : reply({ error: 'No report has this check code.' }, 404)
     }
+    // Public: a customer without the slip checks a complaint (its number and the mobile given with it must both match).
+    if (action === 'findComplaint') {
+      if (!args.slice(0, 2).every(v => typeof v === 'string' && v.length <= 40) || args.length !== 2) return reply({ error: 'Enter the complaint number and mobile number.' }, 400)
+      return reply({ result: care.findComplaint((await state()).db, args[0] as string, args[1] as string) })
+    }
     if (action === 'publicInfo') {
       const { settings } = (await state()).db
       return reply({ result: publicInfo(settings) })
