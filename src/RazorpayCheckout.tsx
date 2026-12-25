@@ -17,6 +17,7 @@ type CheckoutOptions = {
   prefill?: { contact?: string; email?: string }
   handler: (response: Signature) => void
   modal: { ondismiss: () => void }
+  config?: { display: { blocks: Record<string, { name: string; instruments: { method: string; flows?: string[] }[] }>; sequence: string[]; preferences: { show_default_blocks: boolean } } }
 }
 type CheckoutInstance = { open: () => void; on: (event: 'payment.failed', handler: () => void) => void }
 type Checkout = new (options: CheckoutOptions) => CheckoutInstance
@@ -50,7 +51,7 @@ function loadCheckout() {
   return loading
 }
 
-export function RazorpayCheckout({ ticketId, token, amount, name, hasOrder, linkUrl, upiQr, qrImage, test = false, pos = false, onRevision }: {
+export function RazorpayCheckout({ ticketId, token, amount, name, hasOrder, linkUrl, upiQr, qrImage, test = false, pos = false, onRevision, payLabel }: {
   ticketId: string
   token: string
   amount: number
@@ -62,6 +63,7 @@ export function RazorpayCheckout({ ticketId, token, amount, name, hasOrder, link
   test?: boolean
   pos?: boolean
   onRevision?: (revision: number) => void
+  payLabel?: string // customer page: the words on the pay button
 }) {
   const busyRef = useRef(false)
   const [busy, setBusy] = useState(false)
@@ -146,7 +148,7 @@ export function RazorpayCheckout({ ticketId, token, amount, name, hasOrder, link
     finally { finish() }
   }
 
-  /** Open Razorpay Standard Checkout (all payment methods; test mode shows Razorpay's test screens). */
+  /** Open Razorpay Standard Checkout (customer's own phone, or test mode). The POS shows a UPI QR instead. */
   async function open() {
     if (!begin()) return
     try {
@@ -221,14 +223,16 @@ export function RazorpayCheckout({ ticketId, token, amount, name, hasOrder, link
   if (!pos && qr) return <p className="msg info">Scan the UPI QR on the attendant's screen to pay.</p>
 
   return <section className="stack razorpay-actions" aria-label="Online payment">
-    {pos && !hasOrder && !test && <button className="btn btn-primary btn-xl" disabled={busy || amount < 100} onClick={() => void showUpiQr()}>
-      <Ico n="qr" size={24} /> {busy ? 'Working…' : <>Show UPI QR · {rupees(amount)}</>}
-    </button>}
-    {linkUrl
-      ? <a className="btn btn-primary btn-xl" href={linkUrl} target="_blank" rel="noopener noreferrer">Open Razorpay payment · {rupees(amount)}</a>
-      : <button className={'btn ' + (pos && !test ? 'btn-ghost' : 'btn-primary btn-xl')} disabled={busy || amount < 100} onClick={() => void open()}>
-        {busy && (!pos || test) ? 'Working…' : <>{hasOrder ? 'Resume Razorpay' : pos && !test ? 'Card / other · Razorpay' : 'Pay online · Razorpay'} · {rupees(amount)}</>}
-      </button>}
+    {pos && !hasOrder && !test
+      // POS: Razorpay's own UPI QR for the exact amount, shown big here; the ticket turns Paid once Razorpay confirms.
+      ? <button className="btn btn-primary btn-xl" disabled={busy || amount < 100} onClick={() => void showUpiQr()}>
+        <Ico n="qr" size={24} /> {busy ? 'Working…' : <>Pay by UPI · {rupees(amount)}</>}
+      </button>
+      : linkUrl
+        ? <a className="btn btn-primary btn-xl" href={linkUrl} target="_blank" rel="noopener noreferrer">Open Razorpay payment · {rupees(amount)}</a>
+        : <button className="btn btn-primary btn-xl" disabled={busy || amount < 100} onClick={() => void open()}>
+          {busy ? 'Opening Razorpay…' : payLabel ? <>{payLabel} · {rupees(amount)}</> : <>{hasOrder ? 'Resume Razorpay' : 'Pay online · Razorpay'} · {rupees(amount)}</>}
+        </button>}
     {hasOrder && <button className="btn btn-ghost" disabled={busy} onClick={() => void check()}>Check payment status</button>}
     {pos && hasOrder && (confirmCash
       ? <div className="card stack">

@@ -1,32 +1,46 @@
 import { indianMobile } from './parking-auth'
 import { apiEnabled, callParking, openAccess } from './parking-api'
 import { publishTariff, saveSettings } from './actions'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  activeTariff, billFor, charge, dur, fmtDT, fmtTime, istDay, istHour, prettyPlate, rupees,
+  activeTariff, billFor, charge, dur, findTicketBySlip, fmtDT, fmtTime, istDay, istHour, prettyPlate, rupees,
   type AuditKind, type DB, type Rate, type Settings, type Staff, type Ticket,
 } from './engine'
-import { Ico, Pill, useNow } from './ui'
+import { Ico, Pill, QR, useNow } from './ui'
 import { Slip, StatusPill } from './Gate'
+import { readTicketQuery } from './numbers'
 import { saveStart, saveEnd } from './done'
+import { Customers, FreeVehicles, OfflineChecks, TicketPaper } from './OwnerExtras'
+import { Complaints, ComplaintsCard, DayClosing, Reports, VehicleVisits } from './OwnerCare'
+import { historyTickets } from './care-api'
 
-type Tab = 'overview' | 'tickets' | 'audit' | 'rates' | 'settings' | 'devices'
+type Tab = 'overview' | 'tickets' | 'customers' | 'complaints' | 'closing' | 'reports' | 'free' | 'audit' | 'rates' | 'settings' | 'devices'
 
 export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, bad?: boolean) => void }) {
   const [tab, setTab] = useState<Tab>('overview')
-  const tabs: [Tab, string, string][] = [['overview', 'Overview', 'chart'], ['tickets', 'Tickets', 'list'], ['audit', 'Master audit', 'search'], ['rates', 'Rates', 'rupee'], ['settings', 'Settings', 'gear']]
-  if (apiEnabled && !openAccess) tabs.push(['devices', 'Devices', 'gear'])
+  const [complaint, setComplaint] = useState<string>()
+  const [ticketQ, setTicketQ] = useState<string>()
+  const openComplaint = (id?: string) => { setComplaint(id); setTab('complaints') }
+  const openTicket = (id: string) => { setTicketQ(id); setTab('tickets') }
+  const openCount = (db.complaints ?? []).filter(c => c.status === 'new' || c.status === 'open').length
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', 'chart'], ['tickets', 'Tickets', 'list'], ['customers', 'Customers', 'car'], ['complaints', openCount ? `Complaints · ${openCount}` : 'Complaints', 'warn'], ['closing', 'Day closing', 'cash'], ['reports', 'Reports', 'dl'], ['free', 'Free vehicles', 'check'], ['audit', 'Activity log', 'list'], ['rates', 'Rates', 'rupee'], ['settings', 'Settings', 'gear']]
+  if (apiEnabled) tabs.push(['devices', 'POS devices', 'key'])
   return (
     <div className="owner">
       <nav className="tabs" aria-label="Owner sections">
         {tabs.map(([k, l, i]) => <button key={k} className={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)} aria-current={tab === k}><Ico n={i} size={18} />{l}</button>)}
       </nav>
       <div className="owner-panel">
-      {tab === 'overview' && <Overview db={db} />}
-      {tab === 'tickets' && <Tickets db={db} />}
+      {tab === 'overview' && <><OfflineChecks db={db} /><ComplaintsCard db={db} onOpen={openComplaint} /><Overview db={db} live={<LiveActivity db={db} onAll={() => setTab('audit')} />} /></>}
+      {tab === 'tickets' && <Tickets key={ticketQ} db={db} me={me} toast={toast} initialQ={ticketQ} />}
+      {tab === 'complaints' && <Complaints db={db} toast={toast} openId={complaint} onTicket={openTicket} />}
+      {tab === 'closing' && <DayClosing db={db} me={me} toast={toast} />}
+      {tab === 'reports' && <Reports db={db} toast={toast} />}
+      {tab === 'customers' && <Customers db={db} me={me} toast={toast} />}
+      {tab === 'free' && <FreeVehicles db={db} me={me} toast={toast} />}
       {tab === 'audit' && <AuditLog db={db} />}
       {tab === 'rates' && <Rates db={db} me={me} toast={toast} />}
-      {tab === 'devices' && <div className="stack"><OwnerAccessTab toast={toast} /><AccountsTab toast={toast} /><DevicesTab toast={toast} /></div>}
+      {tab === 'devices' && <div className="stack"><GateLockCard db={db} toast={toast} /><DevicesTab toast={toast} />{!openAccess && <><OwnerAccessTab toast={toast} /><AccountsTab toast={toast} /></>}</div>}
       {tab === 'settings' && <SettingsTab db={db} me={me} toast={toast} />}
       </div>
     </div>
@@ -34,7 +48,7 @@ export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string,
 }
 
 // ---------- overview ----------
-function Overview({ db }: { db: DB }) {
+function Overview({ db, live }: { db: DB; live?: ReactNode }) {
   const now = useNow(30000)
   const today = istDay(now)
   const s = useMemo(() => {
@@ -48,72 +62,76 @@ function Overview({ db }: { db: DB }) {
     const avg = tOut.length ? tOut.reduce((a, t) => a + (t.exitAt! - t.entryAt), 0) / tOut.length : 0
     const lostSlip = db.audit.filter(a => a.kind === 'lookup_plate' && istDay(a.at) === today).length
     const reprints = db.audit.filter(a => a.kind === 'reprint' && istDay(a.at) === today).length
+    const receiptReprints = db.audit.filter(a => a.kind === 'receipt_reprint' && istDay(a.at) === today).length
+    const freeToday = db.tickets.filter(t => t.free && t.billedAt && istDay(t.billedAt) === today)
+    const waivedToday = freeToday.reduce((sum, t) => sum + (t.free?.waivedPaise ?? 0), 0)
     const days = Array.from({ length: 7 }, (_, i) => istDay(now - (6 - i) * 864e5))
     const daily = days.map(d => ({ d, v: db.payments.filter(p => istDay(p.at) === d).reduce((a, p) => a + p.amountPaise, 0), n: db.tickets.filter(t => istDay(t.entryAt) === d).length }))
     const hours = Array.from({ length: 24 }, (_, h) => ({ h, i: tIn.filter(t => istHour(t.entryAt) === h).length, o: tOut.filter(t => istHour(t.exitAt!) === h).length }))
     const byCat = db.categories.map(c => ({ name: c.name, icon: c.icon, n: inside.filter(t => t.category === c.id).length, rev: db.payments.filter(p => istDay(p.at) === today && db.tickets.find(t => t.id === p.ticketId)?.category === c.id).reduce((a, p) => a + p.amountPaise, 0) }))
     const longStay = inside.filter(t => now - t.entryAt > 12 * 36e5)
     const openRunning = inside.reduce((a, t) => a + billFor(db, t, now).duePaise, 0)
-    return { inside, tIn, tOut, cash, online, cancels, avg, lostSlip, reprints, daily, hours, byCat, longStay, openRunning }
+    return { inside, tIn, tOut, cash, online, cancels, avg, lostSlip, reprints, receiptReprints, freeToday, waivedToday, daily, hours, byCat, longStay, openRunning }
   }, [db, now, today])
   const cap = db.settings.capacity
   const occ = cap ? s.inside.length / cap : 0
 
+  const needs = s.longStay.length > 0 || s.cancels > 3
   return (
-    <div className="stack">
-      <FlowStrip />
-      <div className="kpis">
-        <Kpi icon="p" label="Inside now" value={String(s.inside.length)} sub={cap ? `of ${cap} spaces` : ''} tone="info" />
-        <Kpi icon="cash" label="Collections today" value={rupees(s.cash + s.online)} sub={`${rupees(s.cash)} cash · ${rupees(s.online)} online`} tone="ok" />
-        <Kpi icon="car" label="Entries today" value={String(s.tIn.length)} sub={`${s.tOut.length} left`} />
-        <Kpi icon="clock" label="Average stay" value={s.avg ? dur(s.avg) : '–'} sub="vehicles that left today" />
-        <Kpi icon="rupee" label="Due from cars inside" value={rupees(s.openRunning)} sub="if all left now" />
-        <Kpi icon="x" label="Cancelled today" value={String(s.cancels)} sub={`${s.reprints} reprints · ${s.lostSlip} plate lookups`} tone={s.cancels > 3 ? 'warn' : undefined} />
-      </div>
-      <div className="grid2">
-        <div className="card">
-          <h2>Occupancy</h2>
-          <Gauge v={occ} label={`${Math.round(occ * 100)}%`} sub={`${s.inside.length} of ${cap}`} />
-          <div className="legend">{s.byCat.filter(c => c.n).map(c => <span key={c.name}><Ico n={c.icon} size={16} /> {c.name} <b>{c.n}</b></span>)}</div>
+    <div className="stack ov">
+      {/* 1. Today at a glance */}
+      <div className="ov-hero">
+        <div className="ov-money">
+          <span className="ov-l">Collected today</span>
+          <b className="ov-big num">{rupees(s.cash + s.online)}</b>
+          <div className="ov-split"><span><i className="dot cash" />Cash <b className="num">{rupees(s.cash)}</b></span><span><i className="dot upi" />UPI <b className="num">{rupees(s.online)}</b></span></div>
         </div>
+        <div className="ov-side">
+          <div><span className="ov-l">Inside now</span><b className="num">{s.inside.length}</b><small>{cap ? `of ${cap} spaces` : 'vehicles'}</small></div>
+          <div><span className="ov-l">Entries today</span><b className="num">{s.tIn.length}</b><small>{s.tOut.length} left</small></div>
+        </div>
+      </div>
+      {/* 2. Small numbers */}
+      <div className="ov-chips">
+        <span><Ico n="rupee" size={16} />Due from inside <b className="num">{rupees(s.openRunning)}</b></span>
+        <span><Ico n="clock" size={16} />Average stay <b className="num">{s.avg ? dur(s.avg) : '–'}</b></span>
+        <span><Ico n="check" size={16} />Free exits <b className="num">{s.freeToday.length}</b></span>
+        <span className={s.cancels > 3 ? 'warn' : ''}><Ico n="x" size={16} />Cancels <b className="num">{s.cancels}</b></span>
+        <span className={s.reprints + s.receiptReprints > 5 ? 'warn' : ''}><Ico n="print" size={16} />Reprints <b className="num">{s.reprints + s.receiptReprints}</b></span>
+      </div>
+      {/* 3. Anything unusual */}
+      {needs && <div className="card ov-needs">
+        <h2><Ico n="warn" /> Needs a look</h2>
+        {s.longStay.map(t => <div key={t.id} className="listrow static"><Ico n="clock" /><b>{prettyPlate(t.plate)}</b><span>inside {dur(now - t.entryAt)}</span><Pill tone="warn">Long stay</Pill></div>)}
+        {s.cancels > 3 && <div className="listrow static"><Ico n="warn" /><b>{s.cancels} cancels today</b><span>See the Activity log</span></div>}
+      </div>}
+      {/* 4. What is happening */}
+      {live}
+      {/* 5. Charts */}
+      <div className="grid2">
         <div className="card">
           <h2>Collections, last 7 days</h2>
           <Bars data={s.daily.map(d => ({ label: new Date(d.d + 'T12:00:00+05:30').toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' }), v: d.v / 100, tip: `${rupees(d.v)} · ${d.n} vehicles` }))} fmt={v => '₹' + Math.round(v).toLocaleString('en-IN')} />
         </div>
-      </div>
-      <div className="card">
-        <h2>Today by hour</h2>
-        <p className="muted small">Entries and exits each hour (IST). Busy hours tell you when to put extra staff at the gate.</p>
-        <Lines hours={s.hours} />
+        <div className="card">
+          <h2>Today by hour</h2>
+          <p className="muted small">Entries and exits each hour. Busy hours show when to add staff.</p>
+          <Lines hours={s.hours} />
+        </div>
       </div>
       <div className="grid2">
         <div className="card">
-          <h2>Collections today by vehicle type</h2>
+          <h2>Today by vehicle type</h2>
           <Donut parts={s.byCat.map((c, i) => ({ label: c.name, v: c.rev, color: `var(--color-chart-${i + 1})` }))} />
         </div>
-        <div className="card">
-          <h2>Needs a look</h2>
-          {s.longStay.length === 0 && s.cancels <= 3 && <Empty text="Nothing unusual right now." />}
-          {s.longStay.map(t => <div key={t.id} className="listrow static"><Ico n="clock" /><b>{prettyPlate(t.plate)}</b><span>inside {dur(now - t.entryAt)}</span><Pill tone="warn">Long stay</Pill></div>)}
-          {s.cancels > 3 && <div className="listrow static"><Ico n="warn" /><b>{s.cancels} cancels today</b><span>Check the master audit</span></div>}
-        </div>
+        {cap > 0 && <div className="card">
+          <h2>Occupancy</h2>
+          <Gauge v={occ} label={`${Math.round(occ * 100)}%`} sub={`${s.inside.length} of ${cap}`} />
+          <div className="legend">{s.byCat.filter(c => c.n).map(c => <span key={c.name}><Ico n={c.icon} size={16} /> {c.name} <b>{c.n}</b></span>)}</div>
+        </div>}
       </div>
     </div>
   )
-}
-
-function FlowStrip() {
-  const steps: [string, string, string][] = [['scan', 'Entry', 'Scan plate, pick type'], ['print', 'Slip', 'Saved, then printed with QR'], ['clock', 'Parked', 'Fee grows by the rates'], ['qr', 'Exit', 'Scan QR or plate'], ['cash', 'Pay', 'Cash or online'], ['out', 'Leave', 'Exit and receipt']]
-  return (
-    <div className="flow" aria-label="How a vehicle moves through the system">
-      <svg className="flow-road" viewBox="0 0 600 20" preserveAspectRatio="none" aria-hidden="true"><path d="M0 10H600" strokeDasharray="10 10" /></svg>
-      {steps.map(([i, t, d], k) => <div key={k} className="flow-step"><span className="flow-ico"><Ico n={i} size={22} /></span><b>{t}</b><small>{d}</small></div>)}
-    </div>
-  )
-}
-
-function Kpi({ icon, label, value, sub, tone }: { icon: string; label: string; value: string; sub?: string; tone?: 'ok' | 'info' | 'warn' }) {
-  return <div className={'kpi' + (tone ? ' kpi-' + tone : '')}><span className="kpi-ico"><Ico n={icon} /></span><div className="kpi-l">{label}</div><div className="kpi-v num">{value}</div>{sub && <div className="kpi-s">{sub}</div>}</div>
 }
 
 function Gauge({ v, label, sub }: { v: number; label: string; sub: string }) {
@@ -187,21 +205,30 @@ function Empty({ text }: { text: string }) {
 }
 
 // ---------- tickets ----------
-function Tickets({ db }: { db: DB }) {
-  const [q, setQ] = useState('')
+function Tickets({ db, me, toast, initialQ }: { db: DB; me: Staff; toast: (m: string, bad?: boolean) => void; initialQ?: string }) {
+  const [q, setQ] = useState(initialQ ?? '')
+  const [older, setOlder] = useState<{ q: string; list: Ticket[] }>()
+  const [extra, setExtra] = useState<Ticket>() // a ticket found only in the permanent history
   const [st, setSt] = useState<'all' | Ticket['status']>('all')
   const [open, setOpen] = useState<string | null>(null)
-  const list = db.tickets.filter(t => (st === 'all' || t.status === st) && (!q || t.plate.includes(q.toUpperCase().replace(/[^A-Z0-9]/g, '')) || t.id.includes(q.toUpperCase()))).slice().reverse()
-  const sel = open ? db.tickets.find(t => t.id === open) : undefined
+  const exact = q ? findTicketBySlip(db.tickets, q) : undefined // full SKC number, short number ("142") or old T- number
+  const tq = q ? readTicketQuery(q) : undefined
+  const list = db.tickets.filter(t => (st === 'all' || t.status === st) && (!q || t === exact || t.plate.includes(q.toUpperCase().replace(/[^A-Z0-9]/g, '')) || t.id.includes(q.toUpperCase()))).slice().reverse()
+  const sel = open ? db.tickets.find(t => t.id === open) ?? (extra?.id === open ? extra : undefined) : undefined
+  useEffect(() => { if (initialQ) { const t = findTicketBySlip(db.tickets, initialQ); if (t) setOpen(t.id) } }, [initialQ]) // eslint-disable-line react-hooks/exhaustive-deps
+  const searchAll = async () => {
+    try { setOlder({ q, list: (await historyTickets('searchHistory', q, db)).filter(t => !list.some(x => x.id === t.id)) }) } catch (e) { toast((e as Error).message, true) }
+  }
   return (
     <div className="stack">
       <div className="card toolbar">
-        <input className="field small-field" placeholder="Search plate or ticket" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="field small-field" placeholder="Search plate or ticket no. (e.g. 142)" value={q} onChange={e => setQ(e.target.value)} />
         <select className="field small-field" value={st} onChange={e => setSt(e.target.value as typeof st)}>
           <option value="all">All</option><option value="inside">Inside</option><option value="paid">Paid, not left</option><option value="exited">Closed</option><option value="cancelled">Cancelled</option>
         </select>
         <button className="btn btn-ghost fit" onClick={() => csv(db)}><Ico n="dl" /> Today's CSV</button>
       </div>
+      {tq?.kind === 'bad-check' && <p className="msg bad" role="alert">{tq.id} is not a valid ticket number (check digit). Did you mean <button className="link" onClick={() => setQ(tq.fixed)}>{tq.fixed}</button>?</p>}
       <div className="card table-card">
         <table className="tbl">
           <thead><tr><th>Ticket</th><th>Plate</th><th>Type</th><th>Entry</th><th>Exit</th><th className="r">Amount</th><th>Status</th></tr></thead>
@@ -212,14 +239,55 @@ function Tickets({ db }: { db: DB }) {
             </tr>))}</tbody>
         </table>
         {!list.length && <Empty text="No tickets match." />}
+        {q.trim().length >= 2 && <p className="tiny muted center">{older?.q === q
+          ? older.list.length ? `${older.list.length} more in the permanent history:` : 'Nothing more in the permanent history.'
+          : <button className="link" onClick={() => void searchAll()}>Search the permanent history too</button>}</p>}
+        {older?.q === q && older.list.length > 0 && <table className="tbl"><tbody>{older.list.map(t => <tr key={t.id} onClick={() => { setExtra(t); setOpen(t.id) }}>
+          <td className="num">{t.id}</td><td>{prettyPlate(t.plate)}</td><td>{fmtDT(t.entryAt)}</td><td className="r num">{t.totalPaise != null ? rupees(t.totalPaise) : ''}</td><td>{t.status}</td></tr>)}</tbody></table>}
       </div>
-      {sel && <div className="grid2">
-        <div className="card"><h2>History of {sel.id}</h2>{db.audit.filter(a => a.ticketId === sel.id).map(a => <AuditRow key={a.id} a={a} />)}</div>
-        <Slip db={db} t={sel} receipt={sel.status === 'exited'} />
+      {sel && <TicketDetail db={db} t={sel} me={me} toast={toast} />}
+    </div>
+  )
+}
+
+/** One ticket: the slip exactly as printed, the frozen receipt, and everything that happened to it. */
+function TicketDetail({ db, t, me, toast }: { db: DB; t: Ticket; me: Staff; toast: (m: string, bad?: boolean) => void }) {
+  const paid = t.status === 'paid' || t.status === 'exited'
+  const [view, setView] = useState<'slip' | 'receipt' | 'history' | 'vehicle'>(paid ? 'receipt' : 'slip')
+  const [other, setOther] = useState<Ticket>()
+  useEffect(() => setOther(undefined), [t.id])
+  const [server, setServer] = useState<HistoryEvent[] | null>(null)
+  useEffect(() => {
+    setServer(null)
+    if (!apiEnabled) return
+    let alive = true
+    void callParking<HistoryEvent[]>('ticketHistory', [t.id]).then(r => { if (alive) setServer(r.result) }).catch(() => {})
+    return () => { alive = false }
+  }, [t.id])
+  const local: HistoryEvent[] = db.audit.filter(a => a.ticketId === t.id).map(a => ({ id: a.id, at: a.at, by: a.by, kind: a.kind, text: a.text }))
+  const events = (server && server.length >= local.length ? server : local).slice().sort((a, b) => a.at - b.at)
+  return (
+    <div className="card ticket-detail">
+      <div className="row-between"><h2 className="num">{t.id}</h2><StatusPill t={t} /></div>
+      <div className="seg" role="tablist">
+        <button className={view === 'slip' ? 'on' : ''} onClick={() => setView('slip')}>Entry slip</button>
+        <button className={view === 'receipt' ? 'on' : ''} onClick={() => setView('receipt')} disabled={!paid}>Receipt</button>
+        <button className={view === 'history' ? 'on' : ''} onClick={() => setView('history')}>History · {events.length}</button>
+        <button className={view === 'vehicle' ? 'on' : ''} onClick={() => setView('vehicle')}>All visits</button>
+      </div>
+      {view === 'vehicle' && (other ? <div className="stack"><button className="link" onClick={() => setOther(undefined)}>‹ All visits of {prettyPlate(t.plate)}</button><TicketDetail db={db} t={other} me={me} toast={toast} /></div>
+        : <VehicleVisits db={db} plate={t.plate} onOpen={x => x.id !== t.id && setOther(x)} />)}
+      {view === 'slip' && <div className="paper"><Slip db={db} t={t} /><p className="tiny muted center">Exact slip as printed · printed {t.prints}×{t.prints > 1 ? ` (${t.prints - 1} reprint${t.prints > 2 ? 's' : ''})` : ''}</p></div>}
+      {view === 'receipt' && paid && <TicketPaper db={db} t={t} me={me} toast={toast} />}
+      {view === 'history' && <div className="history">
+        {events.map(e => <AuditRow key={e.id} a={{ id: e.id, at: e.at, by: e.by, kind: e.kind as AuditKind, text: e.text, ticketId: t.id }} />)}
+        {!events.length && <Empty text="Nothing recorded for this ticket yet." />}
+        <p className="tiny muted">🔒 {server ? 'From the permanent history: entries cannot be changed or deleted.' : 'Entries are kept permanently and cannot be changed.'}</p>
       </div>}
     </div>
   )
 }
+type HistoryEvent = { id: string; at: number; by: string; kind: string; text: string }
 
 function csv(db: DB) {
   const today = istDay(Date.now())
@@ -238,37 +306,81 @@ const KIND: Record<AuditKind, [string, 'ok' | 'warn' | 'bad' | 'info' | 'mute']>
   entry: ['Entry', 'info'], print: ['Print', 'mute'], reprint: ['Reprint', 'warn'], lookup_plate: ['Plate lookup', 'warn'], lookup_qr: ['Opened', 'mute'],
   plate_fix: ['Plate fixed', 'warn'], payment: ['Payment', 'ok'], exit: ['Exit', 'ok'], cancel: ['Cancel', 'bad'], tariff: ['Rates', 'warn'],
   settings: ['Settings', 'warn'], duplicate_blocked: ['Duplicate blocked', 'warn'], login: ['Login', 'mute'],
+  receipt_print: ['Receipt', 'mute'], receipt_reprint: ['Receipt reprint', 'warn'], free_vehicle: ['Free list', 'warn'],
+  cash_close: ['Day closed', 'ok'], complaint: ['Complaint', 'warn'], feedback: ['Rating', 'info'], report: ['Report', 'mute'],
 }
-function AuditRow({ a }: { a: DB['audit'][number] }) {
+const ago = (t: number, now: number) => { const m = Math.round((now - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 24 * 60 ? `${Math.floor(m / 60)} h ago` : fmtDT(t) }
+const KIND_ICON: Partial<Record<AuditKind, string>> = { entry: 'car', exit: 'out', payment: 'cash', cancel: 'x', print: 'print', reprint: 'print', receipt_print: 'print', receipt_reprint: 'print', tariff: 'rupee', settings: 'gear', free_vehicle: 'check', lookup_plate: 'search', lookup_qr: 'qr', duplicate_blocked: 'warn', plate_fix: 'scan', login: 'key', cash_close: 'cash', complaint: 'warn', feedback: 'check', report: 'dl' }
+function AuditRow({ a, now }: { a: DB['audit'][number]; now?: number }) {
   const [l, tone] = KIND[a.kind]
-  return <div className="arow"><span className="a-t num">{fmtDT(a.at)}</span><Pill tone={tone}>{l}</Pill><span className="a-x">{a.text}</span><span className="a-by muted">{a.by}{a.ticketId ? ` · ${a.ticketId}` : ''}</span></div>
+  return <div className={'arow tone-' + tone}>
+    <span className="a-ico"><Ico n={KIND_ICON[a.kind] ?? 'list'} size={18} /></span>
+    <div className="a-main"><div className="a-x"><Pill tone={tone}>{l}</Pill> {a.text}</div>
+      <div className="a-meta"><b>{a.by}</b>{a.ticketId ? ` · ${a.ticketId}` : ''}{a.amountPaise ? ` · ${rupees(a.amountPaise)}` : ''}</div></div>
+    <span className="a-t num" title={fmtDT(a.at)}>{now ? ago(a.at, now) : fmtTime(a.at)}</span>
+  </div>
 }
+
+/** Overview card: the latest things that happened, live. */
+function LiveActivity({ db, onAll }: { db: DB; onAll: () => void }) {
+  const now = useNow(15000)
+  const latest = db.audit.filter(a => a.kind !== 'print' && a.kind !== 'receipt_print').slice(-8).reverse()
+  return <div className="card live-activity">
+    <div className="bill-head"><h2><span className="live-dot" /> Live activity</h2><button className="link" onClick={onAll}>See all</button></div>
+    {latest.map(a => <AuditRow key={a.id} a={a} now={now} />)}
+    {!latest.length && <p className="muted small">Nothing yet today. Entries, payments and exits appear here as they happen.</p>}
+  </div>
+}
+
+type What = 'all' | 'money' | 'gate' | 'risk'
+const WHAT: [What, string][] = [['all', 'Everything'], ['gate', 'Entries & exits'], ['money', 'Money'], ['risk', 'To check']]
+const RISK: AuditKind[] = ['cancel', 'reprint', 'receipt_reprint', 'free_vehicle', 'lookup_plate', 'tariff', 'settings', 'duplicate_blocked', 'plate_fix']
+
+/** Every action on every POS and in the dashboard: what happened, who did it, when. Nobody can edit or delete it. */
 function AuditLog({ db }: { db: DB }) {
-  const [kind, setKind] = useState<'all' | 'money' | 'risk' | AuditKind>('risk')
+  const now = useNow(15000)
+  const [what, setWhat] = useState<What>('all')
   const [who, setWho] = useState('all')
+  const [days, setDays] = useState(1)
   const [q, setQ] = useState('')
-  const risk: AuditKind[] = ['cancel', 'reprint', 'lookup_plate', 'tariff', 'settings', 'duplicate_blocked', 'plate_fix']
-  const list = db.audit.filter(a => (kind === 'all' || (kind === 'money' ? ['payment', 'exit'].includes(a.kind) : kind === 'risk' ? risk.includes(a.kind) : a.kind === kind))
-    && (who === 'all' || a.by === who) && (!q || (a.text + a.ticketId).toLowerCase().includes(q.toLowerCase()))).slice().reverse()
-  const today = istDay(Date.now())
-  const per = db.staff.map(s => ({ s, cash: db.payments.filter(p => p.method === 'cash' && p.by === s.name && istDay(p.at) === today).reduce((a, p) => a + p.amountPaise, 0), cancels: db.audit.filter(a => a.by === s.name && a.kind === 'cancel' && istDay(a.at) === today).length, reprints: db.audit.filter(a => a.by === s.name && a.kind === 'reprint' && istDay(a.at) === today).length }))
+  const today = istDay(now)
+  const since = days === 0 ? 0 : days === 1 ? new Date(today + 'T00:00:00+05:30').getTime() : now - days * 86400000
+  const people = useMemo(() => [...new Set(db.audit.map(a => a.by))].sort(), [db.audit])
+  // Normal slip and receipt prints are routine: hidden. Reprints stay (they are worth checking).
+  const list = db.audit.filter(a => a.kind !== 'print' && a.kind !== 'receipt_print' && a.at >= since
+    && (what === 'all' || (what === 'money' ? ['payment', 'exit'].includes(a.kind) : what === 'gate' ? ['entry', 'exit', 'payment'].includes(a.kind) : RISK.includes(a.kind)))
+    && (who === 'all' || a.by === who) && (!q || (a.text + ' ' + (a.ticketId ?? '') + ' ' + a.by).toLowerCase().includes(q.toLowerCase()))).slice().reverse()
+  const byPerson = people.map(name => {
+    const mine = db.audit.filter(a => a.by === name && a.at >= since)
+    const pays = db.payments.filter(p => p.by === name && p.at >= since)
+    return { name, entries: mine.filter(a => a.kind === 'entry').length, exits: mine.filter(a => a.kind === 'exit').length,
+      cash: pays.filter(p => p.method === 'cash').reduce((a, p) => a + p.amountPaise, 0), upi: pays.filter(p => p.method === 'razorpay').reduce((a, p) => a + p.amountPaise, 0),
+      flags: mine.filter(a => RISK.includes(a.kind)).length, last: mine.length ? mine[mine.length - 1].at : 0 }
+  }).filter(p => p.last).sort((a, b) => b.last - a.last)
+  const groups: [string, typeof list][] = []
+  for (const a of list.slice(0, 400)) { const d = istDay(a.at); const g = groups[groups.length - 1]; if (g && g[0] === d) g[1].push(a); else groups.push([d, [a]]) }
   return (
     <div className="stack">
-      <div className="card">
-        <h2>Today by staff member</h2>
-        <p className="muted small">Every action on every POS is recorded here. Nobody can edit or delete these records.</p>
-        <table className="tbl"><thead><tr><th>Staff</th><th className="r">Cash taken</th><th className="r">Cancels</th><th className="r">Reprints</th></tr></thead>
-          <tbody>{per.map(p => <tr key={p.s.id}><td>{p.s.name}</td><td className="r num">{rupees(p.cash)}</td><td className="r num">{p.cancels}</td><td className="r num">{p.reprints}</td></tr>)}</tbody></table>
+      <div className="card stack">
+        <h2 className="log-title"><span className="live-dot" /> Activity log</h2>
+        <p className="muted tiny log-sub">Every action on every POS and in this dashboard: what happened, who did it, when. Updates by itself. Nobody can edit or delete it.</p>
+        <div className="chips">{WHAT.map(([k, l]) => <button key={k} className={'chip' + (what === k ? ' on' : '')} aria-pressed={what === k} onClick={() => setWhat(k)}>{l}</button>)}</div>
+        <div className="log-filters">
+          <select className="field small-field" value={who} onChange={e => setWho(e.target.value)} aria-label="Who"><option value="all">Everyone</option>{people.map(p => <option key={p} value={p}>{p}</option>)}</select>
+          <select className="field small-field" value={days} onChange={e => setDays(Number(e.target.value))} aria-label="When"><option value={1}>Today</option><option value={2}>Last 2 days</option><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={0}>All time</option></select>
+          <input className="field small-field" placeholder="Search plate, ticket, text" value={q} onChange={e => setQ(e.target.value)} aria-label="Search" />
+        </div>
       </div>
-      <div className="card toolbar">
-        <select className="field small-field" value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
-          <option value="risk">Things to check (cancels, reprints, lookups, rate changes)</option><option value="money">Money (payments, exits)</option><option value="all">Everything</option>
-          {Object.entries(KIND).map(([k, [l]]) => <option key={k} value={k}>Only: {l}</option>)}
-        </select>
-        <select className="field small-field" value={who} onChange={e => setWho(e.target.value)}><option value="all">All staff</option>{db.staff.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}</select>
-        <input className="field small-field" placeholder="Search text or ticket" value={q} onChange={e => setQ(e.target.value)} />
+      {byPerson.length > 0 && <div className="card table-card">
+        <h2>Who did what <span className="muted small">({days === 1 ? 'today' : days === 0 ? 'all time' : `last ${days} days`})</span></h2>
+        <table className="tbl"><thead><tr><th>Who</th><th className="r">Entries</th><th className="r">Exits</th><th className="r">Cash</th><th className="r">UPI</th><th className="r">To check</th><th>Last</th></tr></thead>
+          <tbody>{byPerson.map(p => <tr key={p.name} onClick={() => setWho(p.name)} className={who === p.name ? 'sel' : ''}><td><b>{p.name}</b></td><td className="r num">{p.entries}</td><td className="r num">{p.exits}</td><td className="r num">{rupees(p.cash)}</td><td className="r num">{rupees(p.upi)}</td><td className="r num">{p.flags ? <Pill tone="warn">{p.flags}</Pill> : 0}</td><td className="muted small">{ago(p.last, now)}</td></tr>)}</tbody></table>
+      </div>}
+      <div className="card log-feed">
+        {groups.map(([d, items]) => <div key={d} className="log-day"><div className="log-date">{d === today ? 'Today' : fmtDT(items[0].at).split(',')[0]} <span className="muted">· {items.length}</span></div>{items.map(a => <AuditRow key={a.id} a={a} now={now} />)}</div>)}
+        {!list.length && <Empty text="Nothing matches. Try Everything or a longer time." />}
+        {list.length > 400 && <p className="tiny muted center">Showing the latest 400. Narrow it down with the filters.</p>}
       </div>
-      <div className="card">{list.slice(0, 300).map(a => <AuditRow key={a.id} a={a} />)}{!list.length && <Empty text="No matching records." />}</div>
     </div>
   )
 }
@@ -332,6 +444,7 @@ function SettingsTab({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, 
   const [s, setS] = useState<Settings>(db.settings)
   const [saving, setSaving] = useState(false)
   const changed = Object.keys(s).some(k => s[k as keyof Settings] !== db.settings[k as keyof Settings])
+  const gstOk = !s.gstin || /^[0-9]{2}[A-Z0-9]{13}$/.test(s.gstin)
   const f = (k: keyof Settings, label: string, type = 'text') => <label className="setf"><span className="lbl">{label}</span><input className="field small-field" type={type} value={String(s[k])} onChange={e => setS({ ...s, [k]: type === 'number' ? Number(e.target.value) : e.target.value })} /></label>
   const tg = (k: 'payAtEntry' | 'cancelNeedsReason', label: string, help: string) => <label className="toggle"><input type="checkbox" checked={s[k]} onChange={e => setS({ ...s, [k]: e.target.checked })} /><span className="tg-ui" /><span><b>{label}</b><br /><span className="muted small">{help}</span></span></label>
   return (
@@ -342,13 +455,30 @@ function SettingsTab({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, 
         {tg('cancelNeedsReason', 'Require a reason to cancel a ticket', 'Off: attendants can cancel without typing anything. Every cancel is still in the master audit.')}
       </div>
       <div className="card grid2">
-        {f('operator', 'Company name')}{f('siteName', 'Site name')}{f('address', 'Address')}{f('phone', 'Phone')}{f('capacity', 'Total spaces', 'number')}
+        {f('operator', 'Company name')}{f('siteName', 'Site name')}{f('address', 'Address')}{f('phone', 'Phone')}
+        <label className="setf"><span className="lbl">GST number (GSTIN)</span>
+          <input className="field small-field" value={s.gstin ?? ''} maxLength={15} autoCapitalize="characters" placeholder="e.g. 30ABCDE1234F1Z5" onChange={e => setS({ ...s, gstin: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '') })} />
+          <span className="tiny muted">{!s.gstin ? 'Optional. Printed on every slip and receipt.' : gstOk ? 'Printed on every slip and receipt.' : 'A GSTIN has 15 characters, e.g. 30ABCDE1234F1Z5.'}</span>
+        </label>
       </div>
-      <button className="btn btn-primary" disabled={!changed || saving} onClick={async () => {
+      <div className="card">
+        <h2>Grievance officer</h2>
+        <p className="muted small">Shown on the privacy policy, the parking terms and the complaint form, as the Digital Personal Data Protection Act 2023 asks. <a className="link" href="#/privacy" target="_blank">See the privacy page</a></p>
+        <div className="grid2">
+          {(['grievanceName', 'grievancePhone', 'grievanceEmail'] as const).map(k => <label key={k} className="setf"><span className="lbl">{k === 'grievanceName' ? 'Name' : k === 'grievancePhone' ? 'Phone' : 'Email'}</span>
+            <input className="field small-field" type={k === 'grievanceEmail' ? 'email' : k === 'grievancePhone' ? 'tel' : 'text'} maxLength={120} value={s[k] ?? ''} onChange={e => setS({ ...s, [k]: e.target.value })} /></label>)}
+        </div>
+      </div>
+      <div className="card stack">
+        <label className="toggle"><input type="checkbox" checked={s.capacity > 0} onChange={e => setS({ ...s, capacity: e.target.checked ? (db.settings.capacity || 100) : 0 })} /><span className="tg-ui" /><span><b>Track number of parking spaces</b><br /><span className="muted small">Off: the dashboard shows only how many vehicles are inside, with no total or % full.</span></span></label>
+        {s.capacity > 0 && f('capacity', 'Total spaces', 'number')}
+      </div>
+      <button className="btn btn-primary" disabled={!changed || saving || !gstOk} onClick={async () => {
         setSaving(true)
         saveStart()
         try {
-          await saveSettings(me.id, s)
+          const tidy = (v?: string) => v?.trim() ? v.trim() : undefined
+          await saveSettings(me.id, { ...s, gstin: s.gstin ? s.gstin : undefined, grievanceName: tidy(s.grievanceName), grievancePhone: tidy(s.grievancePhone), grievanceEmail: tidy(s.grievanceEmail) })
           saveEnd(true, 'Saved')
           toast('Parking settings saved')
         } catch (error) {
@@ -378,7 +508,9 @@ function DevicesTab({ toast }: { toast: (message: string, bad?: boolean) => void
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [deviceName, setDeviceName] = useState('')
+  const [deviceGate, setDeviceGate] = useState<'entry' | 'exit' | 'both'>('both')
   const [inviteLink, setInviteLink] = useState('')
+  const [inviteName, setInviteName] = useState('')
 
   useEffect(() => {
     let active = true
@@ -405,8 +537,9 @@ function DevicesTab({ toast }: { toast: (message: string, bad?: boolean) => void
     setBusy(true)
     setInviteLink('')
     try {
-      const { result } = await callParking<{ code: string }>('issuePosDeviceLink', [deviceName.trim(), 'both'])
+      const { result } = await callParking<{ code: string }>('issuePosDeviceLink', [deviceName.trim(), deviceGate])
       setInviteLink(location.href.split('#')[0] + '#/pos/' + result.code)
+      setInviteName(deviceName.trim())
       setDeviceName('')
       setRefresh(current => current + 1)
     } catch (failure) { toast((failure as Error).message, true) }
@@ -414,16 +547,25 @@ function DevicesTab({ toast }: { toast: (message: string, bad?: boolean) => void
   }
 
   return <section className="card stack" aria-labelledby="devices-title">
-    <h2 id="devices-title">Parking devices</h2>
+    <h2 id="devices-title">POS machines</h2>
+    <p className="muted small">Add each POS once. Then, on that POS, open PARKER and tap <b>Scan setup QR</b> (or open the link on it). Its offline tickets and any problems show under this name.</p>
     <form className="stack" onSubmit={event => void createDeviceLink(event)}>
-      <label className="setf"><span className="lbl">POS device name</span>
-        <input className="field small-field" maxLength={80} value={deviceName} onChange={event => setDeviceName(event.target.value)} placeholder="e.g. Main gate POS" required />
+      <label className="setf"><span className="lbl">POS name</span>
+        <input className="field small-field" maxLength={80} value={deviceName} onChange={event => setDeviceName(event.target.value)} placeholder="e.g. Gate 1 Entry" required />
       </label>
-      <button className="btn btn-primary" disabled={busy || !deviceName.trim()}>Create direct POS link</button>
+      <label className="setf"><span className="lbl">This POS works at</span>
+        <select className="field small-field" value={deviceGate} onChange={event => setDeviceGate(event.target.value as 'entry' | 'exit' | 'both')}>
+          <option value="both">Entry and Exit</option><option value="entry">Entry only</option><option value="exit">Exit only</option>
+        </select>
+      </label>
+      <button className="btn btn-primary" disabled={busy || !deviceName.trim()}>Add POS and show setup QR</button>
     </form>
-    {inviteLink && <div className="banner banner-info" role="status"><div className="stack">
-      <p>Open this private link to go straight to Entry and Exit. It works until you deactivate it here.</p>
-      <button className="btn btn-primary" onClick={() => void navigator.clipboard.writeText(inviteLink).then(() => toast('POS link copied'), () => toast('Could not copy the POS link', true))}>Copy POS link</button>
+    {inviteLink && <div className="banner banner-info pos-invite" role="status"><div className="stack">
+      <b>Setup QR for {inviteName}</b>
+      <p className="small">On that POS: open PARKER → <b>Scan setup QR</b> and point it here. This QR is private: it gives gate access until you remove the POS below.</p>
+      <div className="pos-qr"><QR text={inviteLink} size={220} /></div>
+      <button className="btn btn-ghost" onClick={() => void navigator.clipboard.writeText(inviteLink).then(() => toast('POS link copied'), () => toast('Could not copy the POS link', true))}>Copy setup link instead</button>
+      <button className="btn btn-ghost" onClick={() => setInviteLink('')}>Done</button>
     </div></div>}
     {error ? <div role="alert"><p>{error}</p><button className="btn btn-ghost fit" onClick={() => setRefresh(n => n + 1)}>Retry</button></div>
       : !devices ? <p role="status">Loading devices…</p>
@@ -431,7 +573,7 @@ function DevicesTab({ toast }: { toast: (message: string, bad?: boolean) => void
       : <ul className="device-list">{devices.map(device => <li key={device.id}>
         <div><b>{device.label}</b><div className="muted small">{device.role === 'owner' ? 'Owner' : device.role === 'both' ? 'Entry and exit' : device.role === 'entry' ? 'Entry gate' : 'Exit gate'}{device.current ? ' · This browser' : ''}</div></div>
         <Pill tone={device.enabled ? 'ok' : 'warn'}>{device.enabled ? 'Active' : device.pending ? 'Pending setup' : 'Inactive'}</Pill>
-        {(device.enabled || device.pending) && device.role !== 'owner' && <button className="btn btn-ghost fit" disabled={busy} onClick={() => setSelected(device)}>{device.pending ? 'Cancel link' : 'Deactivate'}</button>}
+        {(device.enabled || device.pending) && device.role !== 'owner' && <button className="btn btn-ghost fit" disabled={busy} onClick={() => setSelected(device)}>{device.pending ? 'Cancel link' : 'Remove POS'}</button>}
       </li>)}</ul>}
     {selected && <div className="banner banner-warn" role="group" aria-label="Confirm deactivation">
       <div className="stack">
@@ -596,5 +738,29 @@ function OwnerAccessTab({ toast }: { toast: (message: string, bad?: boolean) => 
       <code className="owner-code">{invite.code}</code>
       <button className="btn btn-ghost fit" onClick={() => void navigator.clipboard.writeText(invite.code).then(() => toast('Recovery code copied'), () => toast('Could not copy the recovery code', true))}>Copy code</button>
     </div>}
+  </section>
+}
+
+/** Owner switch: gates open to any device with the link, or only to approved POS machines. */
+function GateLockCard({ db, toast }: { db: DB; toast: (message: string, bad?: boolean) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const locked = Boolean(db.gateLock)
+  const set = async (value: boolean) => {
+    setBusy(true)
+    try { await callParking('setGateLock', [value]); toast(value ? 'Gates locked to approved POS machines' : 'Gates open to any device'); setConfirm(false) }
+    catch (failure) { toast((failure as Error).message, true) } finally { setBusy(false) }
+  }
+  return <section className="card stack gate-lock">
+    <div className="bill-head"><h2><Ico n="key" /> Gate lock</h2><Pill tone={locked ? 'ok' : 'warn'}>{locked ? 'On · approved POS only' : 'Off · open to anyone with the link'}</Pill></div>
+    <p className="muted small">{locked
+      ? 'Only the POS machines listed below can use Entry and Exit. A new POS must scan its setup QR first.'
+      : 'Any phone that opens the website can use Entry and Exit. Add your POS machines below and set each one up, then turn the lock on.'}</p>
+    {!confirm
+      ? <button className={'btn ' + (locked ? 'btn-ghost' : 'btn-primary')} disabled={busy} onClick={() => locked ? void set(false) : setConfirm(true)}>{locked ? 'Turn lock off' : 'Turn lock on'}</button>
+      : <div className="banner banner-warn"><div className="stack">
+        <p>Any POS that has <b>not</b> scanned its setup QR will stop working at the gate until it does. Make sure every POS is set up (shown as Active below).</p>
+        <div className="row2"><button className="btn btn-ghost" disabled={busy} onClick={() => setConfirm(false)}>Not yet</button><button className="btn btn-primary" disabled={busy} onClick={() => void set(true)}>{busy ? 'Locking…' : 'Lock gates'}</button></div>
+      </div></div>}
   </section>
 }

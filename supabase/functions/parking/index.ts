@@ -2,9 +2,15 @@ import {
   capturedQrPayment, closeRazorpayQr, createRazorpayQr, razorpayQrId,
   cancelRazorpayLink, createRazorpayLink, createRazorpayOrder, fetchRazorpayLink, fetchRazorpayPayment, findCapturedPayment, RazorpayServiceError,
   razorpayLinkId, razorpayOrderId, razorpayPaymentId, razorpaySignature, verifyRazorpaySignature,
+  refundRazorpayPayment,
 } from './razorpay.ts'
 import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
+import { anyTicketId } from '../../../src/numbers.ts'
+import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-sync.ts'
+import { closeCash } from '../../../src/closing.ts'
+import * as care from '../../../src/complaints.ts'
+import { buildReport, issueReport, REPORTS, sha256, toCsv, validDay, verifyReport, type ReportType } from '../../../src/reports.ts'
 
 const endpoint = Deno.env.get('SUPABASE_URL')!
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -17,6 +23,7 @@ const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'content-type, x-device-key, authorization',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Max-Age': '86400', // the browser remembers permission for a day: no extra round trip before each call
   'Cache-Control': 'no-store',
 }
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers })
@@ -68,26 +75,47 @@ function verifiedSessionId(token: string) {
   try { return JSON.parse(atob(payload)).session_id } catch { return undefined }
 }
 
+/** Owner PIN on a new device: checks the PIN with Supabase Auth and, if right, hands over the Owner's device key (no lockout: Owner's choice). */
+async function ownerPinKey(args: unknown[]) {
+  const [mobile, pin] = args
+  if (!validMobile(mobile) || typeof pin !== 'string' || !/^\d{4,8}$/.test(pin)) return reply({ error: 'Enter the Owner mobile number and PIN.' }, 400)
+  const query = 'parking_owner_recovery?mobile=eq.' + encodeURIComponent(mobile)
+  const [row] = await database<Array<{ device_key: string | null }>>(query + '&select=device_key')
+  if (!row?.device_key) return reply({ error: 'Set the Owner PIN first: tap Forgot PIN / new device and use a one-time code.' }, 400)
+  const check = await fetch(endpoint + '/auth/v1/token?grant_type=password', {
+    method: 'POST', headers: { apikey: serviceKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: loginAlias(mobile as string), password: await pairedPassword(pin, row.device_key) }),
+  })
+  if (!check.ok) return reply({ error: 'Wrong number or PIN.' }, 401)
+  return reply({ result: { deviceKey: row.device_key } })
+}
+
 async function redeemOwnerCode(args: unknown[]) {
-  const [mobile, rawCode, password] = args
+  // The third value is a 4–8 digit PIN (approves this device) or, for older pages, a long password.
+  const [mobile, rawCode, secret] = args
   const code = typeof rawCode === 'string' ? rawCode.replace(/[\s-]/g, '').toLowerCase() : ''
-  if (!validMobile(mobile) || !/^[a-f0-9]{32}$/.test(code) || !validOwnerPassword(password)) {
-    return reply({ error: 'Enter the Owner mobile number, the full recovery code, and a password of at least 10 characters.' }, 400)
+  const isPin = typeof secret === 'string' && /^\d{4,8}$/.test(secret)
+  if (!validMobile(mobile) || !/^[a-f0-9]{32}$/.test(code) || !(isPin || validOwnerPassword(secret))) {
+    return reply({ error: 'Enter the Owner mobile number, the full one-time code, and a PIN of 4 to 8 digits.' }, 400)
   }
   const now = new Date().toISOString()
   const codeHash = await hashCode(code)
   const query = new URLSearchParams({ mobile: 'eq.' + mobile, code_hash: 'eq.' + codeHash, expires_at: 'gt.' + now, used_at: 'is.null' })
-  const [pending] = await database<Array<{ mobile: string }>>('parking_owner_recovery?select=mobile&' + query)
+  const [pending] = await database<Array<{ mobile: string; device_key: string | null }>>('parking_owner_recovery?select=mobile,device_key&' + query)
   if (!pending) return reply({ error: 'This recovery code is invalid, expired, or already used.' }, 400)
   const email = loginAlias(mobile)
   const existing = (await authUsers()).find(user => user.email === email)
   if (existing && existing.app_metadata?.parking_role !== 'owner') return reply({ error: 'This mobile number is assigned to a POS account.' }, 409)
 
+  const deviceKey = pending.device_key ?? randomToken()
   const [claimed] = await database<Array<{ mobile: string }>>('parking_owner_recovery?select=mobile&' + query, {
     method: 'PATCH', headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ used_at: now, invalidate_before: now }),
+    body: JSON.stringify({ used_at: now, invalidate_before: now, ...(isPin ? { device_key: deviceKey } : {}) }),
   })
   if (!claimed) return reply({ error: 'This recovery code is invalid, expired, or already used.' }, 400)
+  // PIN sign-in: the real password is derived from the Owner's device key plus the PIN, so a short PIN
+  // only works on devices that received the key through a one-time code. All approved devices share it.
+  const password = isPin ? await pairedPassword(secret, deviceKey) : secret as string
   const response = await authRequest(existing ? 'admin/users/' + existing.id : 'admin/users', {
     method: existing ? 'PUT' : 'POST',
     body: JSON.stringify(existing ? { password } : {
@@ -102,7 +130,7 @@ async function redeemOwnerCode(args: unknown[]) {
       body: JSON.stringify({ invalidate_before: new Date().toISOString() }),
     })
   }
-  return reply({ result: true })
+  return reply({ result: isPin ? { deviceKey } : true })
 }
 
 async function redeemPosCode(args: unknown[]) {
@@ -143,42 +171,69 @@ async function redeemPosCode(args: unknown[]) {
 
 const actions = {
   createEntry: { roles: ['entry', 'owner'], fn: parking.createEntry, checks: ['text', 'text', 'integer', 'optionalText', 'optionalInteger'] },
-  markPrinted: { roles: ['entry', 'exit', 'owner'], fn: parking.markPrinted, checks: ['text'] },
+  markPrinted: { roles: ['entry', 'exit', 'owner'], fn: parking.markPrinted, checks: ['text', 'printKind'] },
   logLookup: { roles: ['exit', 'owner'], fn: parking.logLookup, checks: ['text', 'lookup'] },
   takeCash: { roles: ['exit', 'owner'], fn: parking.takeCash, checks: ['text', 'integer', 'integer'] },
+  confirmUpi: { roles: ['exit', 'owner'], fn: parking.confirmUpiByOperator, checks: ['text', 'integer'] },
   recordExit: { roles: ['exit', 'owner'], fn: parking.recordExit, checks: ['text'] },
   cancelTicket: { roles: ['exit', 'owner'], fn: parking.cancelTicket, checks: ['text', 'text'] },
   publishTariff: { roles: ['owner'], fn: parking.publishTariff, checks: ['integer', 'rates', 'text'] },
   saveSettings: { roles: ['owner'], fn: parking.saveSettings, checks: ['settings'] },
+  addFreeVehicle: { roles: ['owner'], fn: parking.addFreeVehicle, checks: ['text', 'text', 'optionalText'] },
+  removeFreeVehicle: { roles: ['owner'], fn: parking.removeFreeVehicle, checks: ['text'] },
+  closeCash: { roles: ['owner'], fn: closeCash, checks: ['integer', 'count', 'optionalText'] },
+  replyComplaint: { roles: ['owner'], fn: care.replyComplaint, checks: ['text', 'longText', 'optionalBool'] },
+  noteComplaint: { roles: ['owner'], fn: care.noteComplaint, checks: ['text', 'longText'] },
+  setComplaintStatus: { roles: ['owner'], fn: care.setComplaintStatus, checks: ['text', 'text'] },
 }
 
 const isInteger = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 100000000
+/** A moment in ms (isInteger stops at 100,000,000, far below a date). */
+const isTime = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 1_600_000_000_000 && value < 4_000_000_000_000
 const isText = (value: unknown) => typeof value === 'string' && value.length <= 500
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const settingsRequired = ['siteName', 'operator', 'address', 'phone', 'payAtEntry', 'cancelNeedsReason', 'capacity']
+const settingsOptional = ['gstin', 'siteCode', 'grievanceName', 'grievancePhone', 'grievanceEmail']
 
 function valid(kind: string, value: unknown, db: parking.DB): boolean {
   switch (kind) {
     case 'text': return isText(value)
     case 'optionalText': return value == null || isText(value)
+    case 'longText': return typeof value === 'string' && value.length <= 2000
+    case 'optionalBool': return value == null || typeof value === 'boolean'
+    case 'count': return isObject(value) && isObject(value.notes) && Object.keys(value).length === 2 && isInteger(value.coinsPaise)
     case 'integer': return isInteger(value)
     case 'optionalInteger': return value == null || isInteger(value)
     case 'lookup': return value === 'plate' || value === 'qr' || value === 'search'
+    case 'printKind': return value == null || value === 'slip' || value === 'receipt'
     case 'rates': return isObject(value) && Object.keys(value).length === db.categories.length && db.categories.every(({ id }) => {
       const rate = value[id]
       return isObject(rate) && isInteger(rate.firstHours) && Number(rate.firstHours) >= 1 && Number(rate.firstHours) <= 24
         && ['firstPaise', 'perHourPaise', 'capPaise'].every(k => isInteger(rate[k]))
     })
     case 'settings':
-      return isObject(value) && Object.keys(value).length === 7
+      return isObject(value) && settingsRequired.every(k => k in value) && Object.keys(value).every(k => settingsRequired.includes(k) || settingsOptional.includes(k))
         && ['siteName', 'operator', 'address', 'phone'].every(k => isText(value[k]))
+        && ['grievanceName', 'grievancePhone', 'grievanceEmail'].every(k => value[k] === undefined || (typeof value[k] === 'string' && (value[k] as string).length <= 120))
+        && (value.siteCode === undefined || (typeof value.siteCode === 'string' && /^[A-Z]{2}\d$/.test(value.siteCode)))
         && Boolean(String(value.siteName).trim() && String(value.operator).trim())
-        && isInteger(value.capacity) && Number(value.capacity) > 0
+        && isInteger(value.capacity) // 0 = number of spaces not tracked
+        && (value.gstin === undefined || (typeof value.gstin === 'string' && /^([0-9]{2}[A-Z0-9]{13})?$/.test(value.gstin)))
         && typeof value.payAtEntry === 'boolean' && typeof value.cancelNeedsReason === 'boolean'
     default: return false
   }
 }
 
 type State = { version: number; db: parking.DB }
+const deviceCache = new Map<string, { device: { role: string; label: string }; at: number }>()
+const deviceCacheMs = Number(Deno.env.get('PARKING_DEVICE_CACHE_MS') ?? 20_000)
+// The gate lock is read at most every 10 s, so open-gate requests stay fast.
+let lockCache = { value: false, at: 0 }
+async function gatesLocked() {
+  if (Date.now() - lockCache.at > 10_000) lockCache = { value: Boolean((await state()).db.gateLock), at: Date.now() }
+  return lockCache.value
+}
 const statePath = 'parking_runtime?id=eq.true'
 const read = () => database<State[]>(statePath + '&select=db,version')
 
@@ -200,8 +255,12 @@ async function state() {
   return created
 }
 
+// Complaints (names, mobiles), ratings, issued reports and cash closes are for the Owner only: never sent to the gates.
 function publishState(current: State, role: string) {
-  return { ...current, role, db: { ...current.db, razorpayEnabled: Boolean(razorpay), razorpayTest: Boolean(razorpay?.keyId.startsWith('rzp_test_')) } }
+  const { offlineSeen: _seen, ...all } = current.db
+  const { complaints: _c, ratings: _r, reports: _p, cashCloses: _k, ...gate } = all
+  const db = role === 'owner' ? all : gate
+  return { ...current, role, db: { ...db, razorpayEnabled: Boolean(razorpay), razorpayTest: Boolean(razorpay?.keyId.startsWith('rzp_test_')) } as parking.DB }
 }
 
 async function saveState(db: parking.DB, version: number) {
@@ -225,10 +284,33 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
   const ticketId = payload.ticket_id
   if (!actor && (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token))) return reply({ error: 'Ticket access is required.' }, 401)
   if (actor && !['owner', 'exit', 'both', 'open'].includes(actor.role)) return reply({ error: 'This account cannot take payments.' }, 403)
-  if (actor && (typeof ticketId !== 'string' || !/^T-\d{6,}$/.test(ticketId))) return reply({ error: 'Enter a valid parking ticket.' }, 400)
+  if (actor && (typeof ticketId !== 'string' || !anyTicketId.test(ticketId))) return reply({ error: 'Enter a valid parking ticket.' }, 400)
   const select = (db: parking.DB) => db.tickets.find(item => actor ? item.id === ticketId : item.token === token)
+  // Fast "paid yet?" check from the gate: ask Razorpay about the open QR first; read the records only once money is there.
+  if (action === 'check-payment' && actor && typeof payload.qr_id === 'string' && razorpayQrId.test(payload.qr_id) && Number.isSafeInteger(payload.amount) && (payload.amount as number) > 0) {
+    const found = await capturedQrPayment(razorpay, payload.qr_id, payload.amount as number).catch(() => undefined)
+    if (!found) {
+      // Razorpay's payment list lags behind its webhook: the webhook may already have marked the ticket paid.
+      const current = await state()
+      const done = select(current.db)
+      if (done && (done.status === 'paid' || done.status === 'exited')) return reply({ success: true, status: done.status, revision: done.rev, snapshot: publishState(current, actor.role) })
+      return reply({ error: 'Razorpay has not confirmed a captured payment yet. Check again before paying or collecting cash.' }, 409)
+    }
+  }
+  // Making the UPI QR at Razorpay takes about a second: start it now, while the records are read, instead of after.
+  // If the ticket turns out to already have a QR, or the amount is wrong, this early QR is closed again.
+  let early: Promise<Awaited<ReturnType<typeof createRazorpayQr>> | undefined> | undefined
+  if (action === 'create-order' && actor && payload.upi_qr === true && typeof payload.amount === 'number' && Number.isSafeInteger(payload.amount) && payload.amount >= 100 && payload.receipt === ticketId) {
+    early = createRazorpayQr(razorpay, payload.amount, ticketId as string).catch((error: unknown) => {
+      console.error('Razorpay UPI QR failed for ' + ticketId + ': ' + (error instanceof Error ? error.message : String(error)))
+      return undefined
+    })
+  }
+  let earlyUsed = false
+  const dropEarly = () => { if (early && !earlyUsed) { earlyUsed = true; void early.then(qr => qr && closeRazorpayQr(razorpay!, qr.id)).catch(() => {}) } }
   const initial = await state()
   const ticket = select(initial.db)
+  if (!ticket) dropEarly()
   if (!ticket) return reply({ error: 'Ticket not found.' }, actor ? 404 : 401)
 
   if (action === 'create-order') {
@@ -240,23 +322,44 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
     for (let attempt = 0; attempt < 5; attempt++) {
       const { db, version } = attempt === 0 ? initial : await state()
       const fresh = select(db)
-      if (!fresh || fresh.status !== 'inside') return reply({ error: 'This ticket is no longer awaiting payment.' }, 409)
+      if (!fresh || fresh.status !== 'inside') { dropEarly(); return reply({ error: 'This ticket is no longer awaiting payment.' }, 409) }
+      // A payment the customer started on their phone but did not finish: replace it with a fresh one
+      // (new amount, or the gate wants a UPI QR), once Razorpay confirms nothing was paid on it.
+      const abandoned = fresh.onlineCheckout?.byCustomer && !providerOrder && (fresh.onlineCheckout.amount !== amount || (actor && payload.upi_qr === true))
+      if (abandoned && fresh.onlineCheckout) {
+        if (razorpayOrderId.test(fresh.onlineCheckout.orderId) && await findCapturedPayment(razorpay, fresh.onlineCheckout.orderId)) {
+          dropEarly()
+          return reply({ error: 'The customer has just paid on their phone. Check payment status.' }, 409)
+        }
+        parking.retireCheckout(fresh)
+      }
       if (fresh.onlineCheckout) {
+        dropEarly()
         const order = fresh.onlineCheckout
+        if (!actor && razorpayQrId.test(order.orderId)) return reply({ error: 'Payment is open at the exit counter. Scan the QR shown there, or ask the attendant to switch to your phone.' }, 409)
         if (order.amount !== amount) return reply({ error: 'The amount changed. Refresh this ticket before paying.' }, 409)
         return reply({ order_id: order.orderId, amount: order.amount, currency: order.currency, key_id: razorpay.keyId, link_url: order.linkUrl, upi_qr: order.upiQr, qr_image: order.qrImage })
       }
-      if (!actor) return reply({ error: 'Ask the exit attendant to enable online payment for this ticket.' }, 409)
+      // The customer pays on their own phone with Razorpay's payment window (UPI apps, cards, net banking).
+      if (!actor && payload.upi_qr === true) return reply({ error: 'Pay with the Razorpay button on this page.' }, 400)
       const billedAt = Date.now()
       const bill = parking.billFor(db, fresh, billedAt)
       if (amount !== bill.duePaise || providerOrder && providerOrder.revision !== fresh.rev) {
+        dropEarly()
         return reply({ error: 'The amount changed. Refresh this ticket before paying.' }, 409)
       }
       if (!providerOrder) {
         const receiptId = fresh.id + '-' + crypto.randomUUID().slice(0, 8)
         const quote = { amount, currency, receipt: receiptId, billedAt, totalPaise: bill.totalPaise } as const
         // UPI QR needs Razorpay's QR Codes feature on the account; without it, fall back to a payment link shown as a QR.
-        const qr = payload.upi_qr === true ? await createRazorpayQr(razorpay, amount, fresh.id).catch(() => undefined) : undefined
+        let qrError = ''
+        const qr = early && !earlyUsed ? (earlyUsed = true, await early) : payload.upi_qr === true ? await createRazorpayQr(razorpay, amount, fresh.id).catch((error: unknown) => {
+          qrError = error instanceof Error ? error.message : String(error)
+          console.error('Razorpay UPI QR failed for ' + fresh.id + ': ' + qrError)
+          return undefined
+        }) : undefined
+        // The POS asked for a direct UPI QR: never fall back to a payment link (its page asks the customer for a mobile number).
+        if (payload.upi_qr === true && !qr) return reply({ error: 'UPI QR could not be made. ' + (qrError || 'Razorpay gave no reason.') }, 502)
         if (qr) {
           if (!razorpayQrId.test(qr.id) || qr.payment_amount !== amount || qr.status !== 'active' || !(qr.image_content || qr.image_url)) {
             throw new RazorpayServiceError('Razorpay returned an unexpected QR code.')
@@ -274,13 +377,13 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
           if (!razorpayOrderId.test(created.id) || created.amount !== amount || created.currency !== currency || created.receipt !== receiptId) {
             throw new RazorpayServiceError('Razorpay returned an unexpected order.')
           }
-          providerOrder = { revision: fresh.rev, checkout: { ...quote, orderId: created.id } }
+          providerOrder = { revision: fresh.rev, checkout: { ...quote, orderId: created.id, ...(actor ? {} : { byCustomer: true }) } }
         }
       }
       fresh.onlineCheckout = providerOrder.checkout
       fresh.rev++
       const saved = await saveState(db, version)
-      if (saved) return reply({ order_id: fresh.onlineCheckout.orderId, amount, currency, key_id: razorpay.keyId, link_url: fresh.onlineCheckout.linkUrl, upi_qr: fresh.onlineCheckout.upiQr, qr_image: fresh.onlineCheckout.qrImage, snapshot: publishState(saved, actor.role) })
+      if (saved) return reply({ order_id: fresh.onlineCheckout.orderId, amount, currency, key_id: razorpay.keyId, link_url: fresh.onlineCheckout.linkUrl, upi_qr: fresh.onlineCheckout.upiQr, qr_image: fresh.onlineCheckout.qrImage, ...(actor ? { snapshot: publishState(saved, actor.role) } : {}) })
     }
     return reply({ error: 'The ticket changed. Refresh and retry.' }, 409)
   }
@@ -321,7 +424,7 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
       if (!fresh || fresh.status !== 'inside' || fresh.onlineCheckout?.orderId !== order.orderId) {
         return reply({ error: 'The ticket changed. Reload it before collecting cash.' }, 409)
       }
-      delete fresh.onlineCheckout
+      parking.retireCheckout(fresh)
       fresh.rev++
       const saved = await saveState(db, version)
       if (saved) return reply({ revision: fresh.rev, snapshot: publishState(saved, actor.role) })
@@ -334,6 +437,14 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
       || typeof razorpay_order_id !== 'string' || !razorpayOrderId.test(razorpay_order_id)
       || typeof razorpay_signature !== 'string' || !razorpaySignature.test(razorpay_signature)) {
       return reply({ error: 'The payment ID, order ID and signature are required.' }, 400)
+    }
+    if (razorpay_order_id !== order?.orderId && ticket.oldCheckouts?.some(o => o.orderId === razorpay_order_id)) {
+      if (!await verifyRazorpaySignature(razorpay.keySecret, razorpay_order_id, razorpay_payment_id, razorpay_signature)) return reply({ error: 'Payment signature or order did not match the parking ticket.' }, 400)
+      const late = await fetchRazorpayPayment(razorpay, razorpay_payment_id)
+      if (late.status !== 'captured' || late.order_id !== razorpay_order_id || late.currency !== 'INR') return reply({ error: 'Razorpay has not confirmed a captured payment yet. Check again in a moment.' }, 409)
+      const done = await settleLate(ticket.id, razorpay_order_id, late.id, late.amount)
+      if (!done) return reply({ error: 'Could not update the ticket. Check payment again.' }, 409)
+      return reply({ success: true, payment_id: late.id, status: done.status, revision: done.rev })
     }
     if (!order || razorpay_order_id !== order.orderId || !await verifyRazorpaySignature(razorpay.keySecret, order.orderId, razorpay_payment_id, razorpay_signature)) {
       return reply({ error: 'Payment signature or order did not match the parking ticket.' }, 400)
@@ -361,6 +472,7 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
   } else {
     payment = await findCapturedPayment(razorpay, order.orderId)
   }
+  if (payment) console.log(`Payment timing: ${payment.id} paid at ${payment.created_at ? new Date(payment.created_at * 1000).toISOString() : '?'} · seen ${new Date().toISOString()} · ${payment.created_at ? Math.round(Date.now() / 1000 - payment.created_at) : '?'} s later · via ${actor ? 'gate check' : 'webhook/customer'}`)
   if (!payment || payment.status !== 'captured') return reply({ error: 'Razorpay has not confirmed a captured payment yet. Check again before paying or collecting cash.' }, 409)
   if (!razorpayPaymentId.test(payment.id) || (action === 'verify-payment' && payment.id !== payload.razorpay_payment_id)
     || payment.order_id !== providerOrderId || payment.amount !== order.amount || payment.currency !== order.currency || (payment.amount_refunded ?? 0) !== 0) {
@@ -382,14 +494,199 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
   return reply({ error: 'Could not update the ticket. Check payment again before collecting cash.' }, 409)
 }
 
+/** Record money that arrived on a put-aside payment. Closes the gate's QR if the ticket is now paid by phone. */
+async function settleLate(ticketId: string, orderId: string, paymentId: string, amount: number) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { db, version } = await state()
+    const t = db.tickets.find(x => x.id === ticketId)
+    if (!t) return undefined
+    const gateQr = t.onlineCheckout && razorpayQrId.test(t.onlineCheckout.orderId) ? t.onlineCheckout.orderId : undefined
+    const staff = db.staff.find(person => person.id === 'sunil')!
+    let outcome
+    try { outcome = parking.settleLatePayment(db, { ...staff, name: 'Razorpay' }, t, orderId, paymentId, amount) } catch (error) { console.error('Late payment refused: ' + error); return undefined }
+    if (outcome === 'already') return { outcome, status: t.status, rev: t.rev }
+    if (await saveState(db, version)) {
+      console.log(`Late payment ${paymentId} on ${orderId} for ${ticketId}: ${outcome}`)
+      if (outcome === 'recorded' && gateQr && razorpay) await closeRazorpayQr(razorpay, gateQr).catch(() => {})
+      return { outcome, status: t.status, rev: t.rev }
+    }
+  }
+  return undefined
+}
+
+async function hmacHex(secret: string, message: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return hex(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))))
+}
+
+/** UPI payments the operator confirmed: complete them when Razorpay confirms; flag them if Razorpay never does. */
+// Saved scans are kept 30 days. The keep-awake ping (every 4 min) runs this at most every 6 hours.
+let lastScanCleanup = 0
+async function cleanOldScans() {
+  if (Date.now() - lastScanCleanup < 6 * 3600_000) return
+  lastScanCleanup = Date.now()
+  const before = new Date(Date.now() - 30 * 24 * 3600_000).toISOString()
+  const old = await database<Array<{ id: number; path: string }>>('parking_scans?select=id,path&order=created_at.asc&limit=500&created_at=lt.' + before)
+  if (!old.length) return
+  const removed = await fetch(endpoint + '/storage/v1/object/scans', {
+    method: 'DELETE', headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefixes: old.map(row => row.path) }),
+  })
+  if (!removed.ok) throw new Error('storage delete ' + removed.status)
+  await database('parking_scans?id=in.(' + old.map(row => row.id).join(',') + ')', { method: 'DELETE', headers: { Prefer: 'return=representation' } })
+  console.log('Deleted ' + old.length + ' scans older than 30 days')
+}
+
+async function reconcileUpi(onlyQr?: string) {
+  if (!razorpay) return
+  const { db, version } = await state()
+  const pending = db.tickets.filter(t => t.upiCheck && t.onlineCheckout && (!onlyQr || t.upiCheck.orderId === onlyQr))
+  if (!pending.length) return
+  let changed = false
+  const staff = db.staff.find(person => person.id === 'sunil')!
+  for (const t of pending) {
+    const order = t.onlineCheckout!
+    const payment = await capturedQrPayment(razorpay, order.orderId, order.amount).catch(() => undefined)
+    if (payment) { parking.settleOnlinePayment(db, { ...staff, name: 'Razorpay' }, t, order.orderId, payment.id); changed = true; console.log('UPI reconciled: ' + t.id + ' ' + payment.id) }
+    else if (Date.now() - t.upiCheck!.at > 30 * 60_000 && !t.upiCheck!.flagged) {
+      t.upiCheck!.flagged = true
+      db.offlineIssues = [...(db.offlineIssues ?? []), { at: Date.now(), opId: 'upi-' + t.id, ticketId: t.id, device: t.upiCheck!.by,
+        text: `${parking.prettyPlate(t.plate)}: UPI ${parking.rupees(order.amount)} was marked paid by ${t.upiCheck!.by} at the gate, but Razorpay has not received it after 30 minutes. Check the customer's payment.` }].slice(-500)
+      changed = true
+    }
+  }
+  if (changed) await saveState(db, version)
+}
+
+async function razorpayWebhook(request: Request, raw: string, body: Record<string, unknown>) {
+  console.log('Razorpay webhook received: ' + String(body?.event))
+  const secret = Deno.env.get('RAZORPAY_WEBHOOK_SECRET')
+  const signature = request.headers.get('X-Razorpay-Signature') ?? ''
+  if (!secret || !/^[a-f0-9]{64}$/.test(signature) || await hmacHex(secret, raw) !== signature) return reply({ error: 'Signature did not match.' }, 400)
+  const payload = (body?.payload ?? {}) as Record<string, { entity?: Record<string, unknown> }>
+  const qrId = (payload.qr_code?.entity?.id ?? (payload.payment?.entity?.notes as Record<string, unknown> | undefined)?.qr_code_id) as string | undefined
+  // The webhook is signed by Razorpay with our secret, so its payment details are proof on their own.
+  // Settle straight from them: Razorpay's payment list (used by "check payment") shows the payment 10+ s later.
+  const pay = payload.payment?.entity
+  const orderRef = typeof qrId === 'string' && razorpayQrId.test(qrId) ? qrId : typeof pay?.order_id === 'string' && razorpayOrderId.test(pay.order_id) ? pay.order_id : undefined
+  const payId = typeof pay?.id === 'string' ? pay.id : '', payAmount = Number(pay?.amount)
+  if (orderRef && pay && pay.status === 'captured' && razorpayPaymentId.test(payId)
+    && pay.currency === 'INR' && Number.isSafeInteger(payAmount) && !Number(pay.amount_refunded ?? 0)) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { db, version } = await state()
+      const ticket = db.tickets.find(t => t.onlineCheckout?.orderId === orderRef)
+      if (!ticket || ticket.onlineCheckout!.amount !== payAmount) break // not ours, or amount differs: use the careful path below
+      if (db.payments.some(p => p.providerPaymentId === payId)) return reply({ ok: true, status: 'already settled' })
+      if (ticket.status !== 'inside' && !(ticket.upiCheck && ticket.upiCheck.orderId === orderRef)) break
+      const staff = db.staff.find(person => person.id === 'sunil')!
+      try { parking.settleOnlinePayment(db, { ...staff, name: 'Razorpay' }, ticket, orderRef, payId) } catch (error) { console.error('Webhook settle refused: ' + error); break }
+      if (await saveState(db, version)) {
+        const lag = typeof pay.created_at === 'number' ? Math.round(Date.now() / 1000 - pay.created_at) : '?'
+        console.log(`Payment timing: ${payId} settled from webhook ${String(body?.event)} · ${lag} s after the customer paid`)
+        return reply({ ok: true, status: 'settled' })
+      }
+    }
+  }
+  // Paid on a payment the ticket had put aside (replaced by the gate's QR, or switched to cash): record it, or flag it for refund.
+  if (orderRef && pay && pay.status === 'captured' && razorpayPaymentId.test(payId) && pay.currency === 'INR' && Number.isSafeInteger(payAmount)) {
+    const { db } = await state()
+    const owner = db.tickets.find(t => t.oldCheckouts?.some(o => o.orderId === orderRef))
+    if (owner && !db.payments.some(p => p.providerPaymentId === payId)) {
+      const done = await settleLate(owner.id, orderRef, payId, payAmount)
+      return reply({ ok: true, status: done ? done.outcome : 'not saved' }, done ? 200 : 500)
+    }
+  }
+  if (typeof qrId !== 'string' || !razorpayQrId.test(qrId)) return reply({ ok: true, ignored: true })
+  const { db } = await state()
+  if (db.tickets.some(t => t.upiCheck?.orderId === qrId)) { await reconcileUpi(qrId); return reply({ ok: true, status: 'reconciled' }) }
+  const ticket = db.tickets.find(t => t.onlineCheckout?.orderId === qrId && t.status === 'inside')
+  if (!ticket) return reply({ ok: true, ignored: true })
+  // Same checks as the gate's own "check payment": confirm with Razorpay, capture, then mark the ticket Paid.
+  const result = await paymentRoute('check-payment', { ticket_token: ticket.token })
+  return reply({ ok: true, status: result.status })
+}
+
+/** A ticket no longer in the live records (nightly trim), with its payments, from the history tables. */
+async function archivedTicket(token: string) {
+  const [row] = await database<Array<{ data: parking.Ticket }>>('parking_ticket_history?select=data&limit=1&token=eq.' + token)
+  if (!row) return undefined
+  const payments = await database<Array<{ data: parking.Payment }>>('parking_payment_history?select=data&order=at.asc&ticket_id=eq.' + encodeURIComponent(row.data.id))
+  return { ticket: row.data, payments: payments.map(p => p.data) }
+}
+
+/** For reports reaching back before the live window: add the archived tickets, payments and log of those days. */
+async function withHistory(db: parking.DB, from: string, to: string): Promise<parking.DB> {
+  const start = Date.parse(from + 'T00:00:00+05:30'), end = Date.parse(to + 'T00:00:00+05:30') + 86400_000
+  if (!db.archivedBefore || start >= db.archivedBefore) return db
+  const lo = new Date(start - 31 * 86400_000).toISOString(), hi = new Date(Math.min(end, db.archivedBefore) + 86400_000).toISOString()
+  const [tickets, payments, events] = await Promise.all([
+    database<Array<{ data: parking.Ticket }>>(`parking_ticket_history?select=data&entry_at=gte.${lo}&entry_at=lt.${hi}&limit=100000`),
+    database<Array<{ data: parking.Payment }>>(`parking_payment_history?select=data&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&limit=100000`),
+    database<Array<{ event_id: string; at_ms: number; actor: string; kind: string; ticket_id: string | null; text: string; amount_paise: number | null }>>(
+      `parking_events?select=event_id,at_ms,actor,kind,ticket_id,text,amount_paise&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&order=seq.asc&limit=100000`),
+  ])
+  const t = new Map(tickets.map(r => [r.data.id, r.data])); for (const x of db.tickets) t.set(x.id, x)
+  const p = new Map(payments.map(r => [r.data.id, r.data])); for (const x of db.payments) p.set(x.id, x)
+  const a = new Map(events.map(e => [e.event_id, { id: e.event_id, at: Number(e.at_ms), by: e.actor, kind: e.kind, ticketId: e.ticket_id ?? undefined, text: e.text, amountPaise: e.amount_paise ?? undefined } as parking.DB['audit'][number]]))
+  for (const x of db.audit) a.set(x.id, x)
+  return { ...db, tickets: [...t.values()], payments: [...p.values()], audit: [...a.values()].sort((x, y) => x.at - y.at) }
+}
+
+/** The ticket page: only this ticket, its payments and rate, the customer's own complaints (no internal notes). */
+function customerView(db: parking.DB, ticket: parking.Ticket) {
+  const { plate, entryBy, exitBy, cancelledBy, cancelReason, ...safeTicket } = ticket
+  const { offlineSeen: _a, offlineIssues: _b, freeVehicles: _c, cashCloses: _d, reports: _e, complaints: _f, ratings: _g, cseq: _h, ...rest } = db
+  return {
+    ...rest, razorpayEnabled: Boolean(razorpay), seq: 0, rseq: 0,
+    tickets: [{ ...safeTicket, plate: '••••' + plate.slice(-4) }],
+    payments: db.payments.filter(payment => payment.ticketId === ticket.id).map(payment => ({ ...payment, by: '' })),
+    tariffs: db.tariffs.filter(tariff => tariff.id === ticket.tariffId), audit: [], staff: [],
+    complaints: care.customerComplaints(db, ticket) as unknown as care.Complaint[],
+    ratings: (db.ratings ?? []).filter(r => r.ticketId === ticket.id),
+  }
+}
+function publicInfo(s: parking.Settings) {
+  return { operator: s.operator, siteName: s.siteName, address: s.address, phone: s.phone, gstin: s.gstin, grievanceName: s.grievanceName, grievancePhone: s.grievancePhone, grievanceEmail: s.grievanceEmail }
+}
+async function removePhotos(paths: string[]) {
+  if (!paths.length) return
+  await fetch(endpoint + '/storage/v1/object/complaints', {
+    method: 'DELETE', headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefixes: paths }),
+  }).catch(() => {})
+}
+/** Daily: close quiet resolved complaints, delete complaints 180 days after closing (with their photos). */
+let lastComplaintTidy = 0
+async function tidyComplaints() {
+  if (Date.now() - lastComplaintTidy < 6 * 3600_000) return
+  lastComplaintTidy = Date.now()
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { db, version } = await state()
+    const { changed, photos } = care.tidyComplaints(db)
+    if (!changed) return
+    if (await saveState(db, version)) { await removePhotos(photos); return }
+  }
+}
+
 Deno.serve(async request => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
   try {
     const raw = await request.text()
-    if (raw.length > 16000) return reply({ error: 'Request is too large.' }, 413)
+    // Only a complaint with photos may be big (3 photos of at most ~300 KB each).
+    if (raw.length > 1_300_000) return reply({ error: 'Request is too large.' }, 413)
     const body = JSON.parse(raw)
+    if (raw.length > 16000 && body?.action !== 'customerComplaint') return reply({ error: 'Request is too large.' }, 413)
     const subroute = new URL(request.url).pathname.split('/').at(-1)
+    // Keep-awake ping (a scheduled job calls this every few minutes so the first payment is not slow).
+    if (body?.action === 'ping') {
+      await reconcileUpi().catch(error => console.error('UPI reconcile failed: ' + error))
+      await cleanOldScans().catch(error => console.error('Scan clean-up failed: ' + error))
+      await tidyComplaints().catch(error => console.error('Complaint clean-up failed: ' + error))
+      return reply({ ok: true })
+    }
+    // Razorpay webhook: Razorpay tells us the moment a QR is paid, so the gate turns Paid without waiting for a poll.
+    if (subroute === 'razorpay-webhook') return await razorpayWebhook(request, raw, body)
     const action = isPaymentRoute(subroute) ? subroute : body?.action
     const args = isPaymentRoute(subroute) ? [] : body?.args
     if (typeof action !== 'string' || !Array.isArray(args)) return reply({ error: 'Invalid request.' }, 400)
@@ -403,12 +700,71 @@ Deno.serve(async request => {
       if (typeof args[0] !== 'string' || !/^[a-f0-9]{32}$/.test(args[0])) return reply({ error: 'Ticket not found.' }, 404)
       const [current] = await read()
       const ticket = current?.db.tickets.find(item => item.token === args[0])
+      if (!ticket && current) {
+        // Older than the live window: read it from the permanent history (read-only page).
+        const old = await archivedTicket(args[0]).catch(() => undefined)
+        if (old) return reply({ db: customerView({ ...current.db, payments: old.payments }, old.ticket) })
+      }
       if (!ticket) return reply({ error: 'Ticket not found.' }, 404)
-      const db = current.db
-      const { plate, entryBy, exitBy, cancelledBy, cancelReason, ...safeTicket } = ticket
-      return reply({ db: { ...db, razorpayEnabled: Boolean(razorpay), seq: 0, tickets: [{ ...safeTicket, plate: '••••' + plate.slice(-4) }], payments: db.payments.filter(payment => payment.ticketId === ticket.id).map(payment => ({ ...payment, by: '' })), tariffs: db.tariffs.filter(tariff => tariff.id === ticket.tariffId), audit: [], staff: [] } })
+      return reply({ db: customerView(current.db, ticket) })
+    }
+    // Ticket page (public, the slip's QR token is the key): smiley rating, complaint, writing back.
+    if (action === 'customerRate' || action === 'customerComplaint' || action === 'customerMessage') {
+      const token = args[0]
+      if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) return reply({ error: 'Ticket not found.' }, 404)
+      if (action === 'customerRate' && !(isInteger(args[1]) && (args[2] == null || isText(args[2])))) return reply({ error: 'Choose a smiley.' }, 400)
+      if (action === 'customerMessage' && !(typeof args[1] === 'string' && args[1].length <= 40 && typeof args[2] === 'string' && args[2].length <= 2000)) return reply({ error: 'Write a message.' }, 400)
+      let paths: string[] = []
+      if (action === 'customerComplaint') {
+        const [, input, photos = []] = args
+        if (!isObject(input) || !Array.isArray(photos) || photos.length > care.MAX_PHOTOS) return reply({ error: 'Check the complaint and try again.' }, 400)
+        const pictures: Uint8Array<ArrayBuffer>[] = []
+        for (const image of photos) {
+          if (typeof image !== 'string' || image.length > 420_000 || !/^[A-Za-z0-9+/=]+$/.test(image)) return reply({ error: 'A photo is too large or not a picture.' }, 400)
+          const bytes = Uint8Array.from(atob(image), c => c.charCodeAt(0))
+          if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return reply({ error: 'Photos must be JPEG pictures.' }, 400)
+          pictures.push(bytes)
+        }
+        const { db } = await state()
+        const { t } = care.checkComplaint(db, token, input as unknown as care.ComplaintInput, pictures.length) // refuse before storing anything
+        for (const bytes of pictures) {
+          const path = new Date().toISOString().slice(0, 7) + '/' + t.id + '-' + crypto.randomUUID().slice(0, 8) + '.jpg'
+          const upload = await fetch(endpoint + '/storage/v1/object/complaints/' + path, {
+            method: 'POST', headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey, 'Content-Type': 'image/jpeg' }, body: bytes,
+          })
+          if (!upload.ok) { await removePhotos(paths); return reply({ error: 'The photos could not be saved. Try again, or send without photos.' }, 502) }
+          paths.push(path)
+        }
+      }
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { db, version } = await state()
+        let result: unknown
+        try {
+          result = action === 'customerRate' ? care.rateVisit(db, token, args[1] as number, args[2] as string | null)
+            : action === 'customerMessage' ? care.customerMessage(db, token, args[1] as string, args[2] as string)
+            : care.addComplaint(db, token, args[1] as unknown as care.ComplaintInput, paths)
+        } catch (error) { await removePhotos(paths); throw error }
+        const saved = await saveState(db, version)
+        if (saved) {
+          const ticket = saved.db.tickets.find(x => x.token === token)!
+          return reply({ result: result ?? true, db: customerView(saved.db, ticket) })
+        }
+      }
+      await removePhotos(paths)
+      return reply({ error: 'Busy. Please try again.' }, 409)
+    }
+    // Public: check a printed report's code; the business details for the privacy and terms pages.
+    if (action === 'verifyReport') {
+      if (typeof args[0] !== 'string' || args[0].length > 20) return reply({ error: 'Enter the check code.' }, 400)
+      const found = verifyReport((await state()).db, args[0])
+      return found ? reply({ result: found }) : reply({ error: 'No report has this check code.' }, 404)
+    }
+    if (action === 'publicInfo') {
+      const { settings } = (await state()).db
+      return reply({ result: publicInfo(settings) })
     }
     if (action === 'redeemOwnerCode') return await redeemOwnerCode(args)
+    if (action === 'ownerPinKey') return await ownerPinKey(args)
     if (action === 'redeemPosCode') return await redeemPosCode(args)
     if (action === 'pairPosDevice') {
       const [code] = args
@@ -458,13 +814,53 @@ Deno.serve(async request => {
       if (!/^[a-f0-9]{64}$/.test(key)) return reply({ error: 'Sign in to continue.' }, 401)
       const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
       digest = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')
-      const [device] = await database<Array<{ role: string; label: string }>>('parking_devices?enabled=eq.true&select=role,label&key_hash=eq.' + digest)
-      if (!device) return reply({ error: 'This setup code is invalid or revoked.' }, 401)
+      // An approved POS is remembered for 20 s, so each tap skips one trip to the database.
+      // A POS removed in the dashboard stops working within 20 s.
+      const cached = deviceCache.get(digest)
+      const device = cached && Date.now() - cached.at < deviceCacheMs ? cached.device
+        : (await database<Array<{ role: string; label: string }>>('parking_devices?enabled=eq.true&select=role,label&key_hash=eq.' + digest))[0]
+      if (!device) { deviceCache.delete(digest); return reply({ error: 'This setup code is invalid or revoked.' }, 401) }
+      if (!cached || cached.device !== device) deviceCache.set(digest, { device, at: Date.now() })
       role = device.role
       deviceLabel = device.label
     }
 
-    if (isPaymentRoute(action)) return await paymentRoute(action, body, { role, label: signedIn?.app_metadata?.parking_label ?? deviceLabel })
+    // Gates locked by the Owner: only approved POS machines (device key) or signed-in accounts may use the gates.
+    if (role === 'open' && await gatesLocked()) {
+      return reply({ error: 'This POS is not set up yet. Scan its setup QR from the Owner dashboard (POS devices).', code: 'POS_NOT_APPROVED' }, 403)
+    }
+    // Training data: the plate picture from a scan, what the scanner read, and the plate the operator saved.
+    if (action === 'saveScan') {
+      if (!['entry', 'both', 'owner', 'open'].includes(role)) return reply({ error: 'This device cannot save scans.' }, 403)
+      const [ticketId, read, image] = args
+      if (typeof ticketId !== 'string' || !anyTicketId.test(ticketId) || typeof read !== 'string' || !/^[A-Z0-9]{0,20}$/.test(read)
+        || typeof image !== 'string' || image.length > 90_000 || !/^[A-Za-z0-9+/=]+$/.test(image)) return reply({ error: 'Invalid scan.' }, 400)
+      const bytes = Uint8Array.from(atob(image), c => c.charCodeAt(0))
+      if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return reply({ error: 'The scan picture must be a JPEG.' }, 400)
+      const ticket = (await state()).db.tickets.find(t => t.id === ticketId)
+      if (!ticket) return reply({ error: 'Ticket not found.' }, 404)
+      const path = new Date().toISOString().slice(0, 10) + '/' + ticketId + '-' + crypto.randomUUID().slice(0, 8) + '.jpg'
+      const upload = await fetch(endpoint + '/storage/v1/object/scans/' + path, {
+        method: 'POST', headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey, 'Content-Type': 'image/jpeg' }, body: bytes,
+      })
+      if (!upload.ok) return reply({ error: 'The scan could not be stored.' }, 502)
+      await database('parking_scans', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ path, read_plate: read, confirmed_plate: ticket.plate, ticket_id: ticketId }) })
+      return reply({ result: { saved: true } })
+    }
+    if (action === 'setGateLock') {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can lock the gates.' }, 403)
+      if (typeof args[0] !== 'boolean') return reply({ error: 'Choose on or off.' }, 400)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { db, version } = await state()
+        db.gateLock = args[0]
+        lockCache = { value: args[0], at: Date.now() }
+        db.audit.push({ id: crypto.randomUUID().slice(0, 8), at: Date.now(), by: 'Owner', kind: 'settings', text: args[0] ? 'Gates locked: only approved POS machines' : 'Gates unlocked: any device with the link' } as parking.DB['audit'][number])
+        const saved = await saveState(db, version)
+        if (saved) return reply({ result: args[0], snapshot: publishState(saved, role) })
+      }
+      return reply({ error: 'Try again.' }, 409)
+    }
+    if (isPaymentRoute(action)) return await paymentRoute(action, body, { role, label: signedIn?.app_metadata?.parking_label ?? deviceLabel ?? (role === 'open' ? 'Website · Exit gate' : role === 'owner' ? 'Owner' : undefined) })
     if (action === 'issueOwnerCode') {
       if (role !== 'owner') return reply({ error: 'Only the owner can issue a recovery code.' }, 403)
       const [mobile] = args
@@ -560,14 +956,159 @@ Deno.serve(async request => {
       if (!changed.length) return reply({ error: 'This gate device is already inactive or unavailable.' }, 409)
       return reply({ result: true })
     }
+    if (['ticketHistory', 'vehicleHistory', 'searchHistory', 'issueReport', 'complaintPhoto', 'previewReport'].includes(action)) {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can see this.' }, 403)
+      if (action === 'previewReport') {
+        const [type, from, to] = args
+        if (!Object.hasOwn(REPORTS, type as string) || !validDay(from) || !validDay(to)) return reply({ error: 'Choose a report and dates.' }, 400)
+        return reply({ result: buildReport(await withHistory((await state()).db, from, to), type as ReportType, from, to) })
+      }
+      if (action === 'issueReport') {
+        const [type, from, to] = args
+        if (!Object.hasOwn(REPORTS, type as string) || !validDay(from) || !validDay(to)) return reply({ error: 'Choose a report and dates.' }, 400)
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const { db, version } = await state()
+          const report = buildReport(await withHistory(db, from as string, to as string), type as ReportType, from, to)
+          const issued = issueReport(db, { id: 'owner', name: signedIn?.app_metadata?.parking_label ?? 'Owner', role: 'owner', gate: 'Office' }, type as ReportType, from, to, await sha256(toCsv(report)))
+          const saved = await saveState(db, version)
+          if (saved) return reply({ result: { issued, report }, snapshot: publishState(saved, role) })
+        }
+        return reply({ error: 'Try again.' }, 409)
+      }
+      if (action === 'complaintPhoto') {
+        const [id, index] = args
+        const complaint = typeof id === 'string' ? (await state()).db.complaints?.find(c => c.id === id) : undefined
+        const path = complaint && Number.isInteger(index) ? complaint.photos[index as number] : undefined
+        if (!path) return reply({ error: 'Photo not found.' }, 404)
+        const signed = await fetch(endpoint + '/storage/v1/object/sign/complaints/' + path, {
+          method: 'POST', headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 300 }),
+        })
+        if (!signed.ok) return reply({ error: 'The photo could not be opened.' }, 502)
+        const { signedURL } = await signed.json() as { signedURL: string }
+        return reply({ result: endpoint + '/storage/v1' + signedURL })
+      }
+      // Permanent history tables (migration 202611280001). Until it is applied, answer from the live records.
+      const { db } = await state()
+      if (action === 'ticketHistory') {
+        if (typeof args[0] !== 'string' || !anyTicketId.test(args[0])) return reply({ error: 'Choose a ticket.' }, 400)
+        const local = db.audit.filter(a => a.ticketId === args[0]).map(a => ({ id: a.id, at: a.at, by: a.by, kind: a.kind, text: a.text }))
+        try {
+          const rows = await database<Array<{ event_id: string; at_ms: number; actor: string; kind: string; text: string }>>(
+            'parking_events?select=event_id,at_ms,actor,kind,text&order=seq.asc&limit=1000&ticket_id=eq.' + encodeURIComponent(args[0]))
+          const known = new Set(rows.map(r => r.event_id))
+          return reply({ result: [...rows.map(r => ({ id: r.event_id, at: Number(r.at_ms), by: r.actor, kind: r.kind, text: r.text })), ...local.filter(a => !known.has(a.id))], source: 'history' })
+        } catch { return reply({ result: local, source: 'live' }) }
+      }
+      const q = typeof args[0] === 'string' ? args[0].toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 30) : ''
+      if (q.length < 2) return reply({ error: 'Type at least 2 letters or digits.' }, 400)
+      const plateQ = q.replace(/-/g, '')
+      const liveMatch = (t: parking.Ticket) => action === 'vehicleHistory' ? t.plate === plateQ : t.plate.includes(plateQ) || t.id.includes(q)
+      const live = db.tickets.filter(liveMatch)
+      try {
+        const filter = action === 'vehicleHistory' ? 'plate=eq.' + encodeURIComponent(plateQ) : 'or=(plate.like.*' + plateQ + '*,id.like.*' + q + '*)'
+        const rows = await database<Array<{ data: parking.Ticket }>>('parking_ticket_history?select=data&order=entry_at.desc&limit=200&' + filter)
+        const byId = new Map(rows.map(r => [r.data.id, r.data]))
+        for (const t of live) byId.set(t.id, t) // the live copy is the newest
+        return reply({ result: [...byId.values()].sort((a, b) => b.entryAt - a.entryAt).slice(0, 200), source: 'history' })
+      } catch { return reply({ result: live.sort((a, b) => b.entryAt - a.entryAt).slice(0, 200), source: 'live' }) }
+    }
     if (action === 'posSnapshot') {
       if (!digest || !isGate(role)) return reply({ error: 'This link does not grant POS access.' }, 403)
       return reply({ snapshot: publishState(await state(), role) })
     }
     if (action === 'snapshot') return reply({ snapshot: publishState(await state(), role) })
+    if (action === 'syncOffline') {
+      // Work a POS saved while it had no internet: recorded in order, at the time it happened, never twice.
+      if (!(role === 'open' || isGate(role) || role === 'owner')) return reply({ error: 'This device cannot send gate records.' }, 403)
+      const ops = args[0]
+      // Why an offline record cannot be used as it is (undefined = fine). One bad record must never block the others:
+      // it is reported to the Owner ("Check these") and taken off the POS's outbox, while the rest are recorded.
+      const why = (op: unknown) => offlineOpProblem(op, Date.now())
+      if (!Array.isArray(ops) || ops.length > 200) return reply({ error: 'Check the offline records and try again.' }, 400)
+      const rejected = ops.map(op => ({ op, reason: why(op) })).filter(x => x.reason)
+      for (const r of rejected) console.error('Offline record refused: ' + r.reason + ' ' + JSON.stringify(r.op).slice(0, 300))
+      const okOps = (ops as unknown[]).filter(op => !why(op)) as OfflineOp[]
+      // A POS clock running ahead: record the work at the server's time instead of refusing it.
+      const ahead: string[] = []
+      for (const op of okOps) if (op.at > Date.now() + 10 * 60_000) { ahead.push(op.opId); op.at = Date.now() }
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { db, version } = await state()
+        const seen = new Set(db.offlineSeen ?? [])
+        const map: Record<string, string> = {}
+        // Offline tickets that were already inside elsewhere: keep pointing them to the server ticket.
+        for (const issue of db.offlineIssues ?? []) { const m = /\(([^)]+)\) but was already inside as (T-[A-Z0-9-]+)/.exec(issue.text); if (m) map[m[1]] = m[2] }
+        const issues: NonNullable<parking.DB['offlineIssues']> = []
+        const who = deviceLabel ?? (typeof ops[0]?.device === 'string' ? 'POS ' + ops[0].device : 'Website gate')
+        for (const op of [...okOps].sort((a, b) => a.at - b.at)) {
+          if (seen.has(op.opId)) continue
+          const audits = db.audit.length, pays = db.payments.length
+          const problem = applyOp(db, op, map)
+          for (const a of db.audit.slice(audits)) a.by = who + ' (offline)'
+          for (const p of db.payments.slice(pays)) p.by = who
+          for (const t of db.tickets) if (t.id === op.ticketId && op.kind === 'entry' && t.entryAt === op.at) t.entryBy = who
+          seen.add(op.opId)
+          if (problem) issues.push({ at: op.at, opId: op.opId, ticketId: op.ticketId, device: deviceLabel ?? op.device, text: problem })
+          if (ahead.includes(op.opId)) issues.push({ at: op.at, opId: op.opId + '-clock', ticketId: op.ticketId, device: deviceLabel ?? op.device, text: `The POS clock is running ahead: this ${op.kind} was recorded at the server's time. Set the POS date and time to automatic.` })
+        }
+        for (const { op, reason } of rejected) {
+          const o = (isObject(op) ? op : {}) as Record<string, unknown>
+          const id = typeof o.opId === 'string' ? o.opId.slice(0, 40) : crypto.randomUUID().slice(0, 12)
+          if (seen.has(id)) continue
+          seen.add(id)
+          const what = [o.kind, o.plate && parking.prettyPlate(String(o.plate).slice(0, 20)), isInteger(o.paise) ? parking.rupees(o.paise as number) : '', isTime(o.at) ? new Date(o.at as number).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : ''].filter(Boolean).join(' · ')
+          issues.push({ at: Date.now(), opId: id, ticketId: typeof o.ticketId === 'string' ? o.ticketId.slice(0, 30) : '?', device: deviceLabel ?? (typeof o.device === 'string' ? o.device.slice(0, 40) : undefined),
+            text: `Offline record not recorded (${reason}): ${what}. Enter it again by hand if it was real.` })
+        }
+        db.offlineSeen = [...seen].slice(-3000)
+        db.offlineIssues = [...(db.offlineIssues ?? []), ...issues].slice(-500)
+        const saved = await saveState(db, version)
+        if (saved) return reply({ result: { done: (ops as unknown[]).map(op => isObject(op) ? String((op as Record<string, unknown>).opId) : '').filter(Boolean), issues: issues.length }, snapshot: publishState(saved, role) })
+      }
+      return reply({ error: 'Another gate changed the records. Retrying shortly.' }, 409)
+    }
+    // A customer paid twice (an old phone payment window was paid after the ticket was settled): refund it from the dashboard.
+    if (action === 'refundLatePayment') {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can refund.' }, 403)
+      if (!razorpay) return reply({ error: 'Razorpay is not set up.' }, 503)
+      const opId = String(args[0] ?? '')
+      const paymentId = opId.slice(5)
+      if (!opId.startsWith('late-') || !razorpayPaymentId.test(paymentId)) return reply({ error: 'This item has no payment to refund.' }, 400)
+      const before = await state()
+      const issue = (before.db.offlineIssues ?? []).find(i => i.opId === opId)
+      if (!issue || issue.resolved) return reply({ error: 'Already handled.' }, 409)
+      // Never refund money that is counted as a ticket's payment.
+      if (before.db.payments.some(p => p.providerPaymentId === paymentId)) return reply({ error: 'This payment is counted on a ticket. It cannot be refunded here.' }, 409)
+      const pay = await fetchRazorpayPayment(razorpay, paymentId)
+      if (pay.status !== 'captured' || (pay.amount_refunded ?? 0) !== 0) return reply({ error: 'Razorpay shows this payment as ' + (pay.amount_refunded ? 'already refunded' : pay.status) + '.' }, 409)
+      const refund = await refundRazorpayPayment(razorpay, paymentId, pay.amount)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { db, version } = await state()
+        const it = (db.offlineIssues ?? []).find(i => i.opId === opId)
+        if (!it) break
+        it.resolved = true
+        it.text += ` Refunded ${parking.rupees(pay.amount)} (Razorpay ${refund.id}).`
+        db.audit.push({ id: crypto.randomUUID().slice(0, 8), at: Date.now(), by: 'Owner', kind: 'payment', ticketId: it.ticketId, text: `Refunded second payment ${parking.rupees(pay.amount)} (Razorpay ${paymentId}, refund ${refund.id})` } as parking.DB['audit'][number])
+        const saved = await saveState(db, version)
+        if (saved) return reply({ result: { refundId: refund.id, amount: pay.amount }, snapshot: publishState(saved, role) })
+      }
+      return reply({ result: { refundId: refund.id, amount: pay.amount }, warning: 'Refunded at Razorpay, but the note could not be saved. Mark it checked.' })
+    }
+    if (action === 'resolveOfflineIssue') {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can mark these checked.' }, 403)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { db, version } = await state()
+        const issue = (db.offlineIssues ?? []).find(i => i.opId === args[0])
+        if (!issue) return reply({ error: 'Not found.' }, 404)
+        issue.resolved = true
+        const saved = await saveState(db, version)
+        if (saved) return reply({ result: true, snapshot: publishState(saved, role) })
+      }
+      return reply({ error: 'Try again.' }, 409)
+    }
     if (!Object.hasOwn(actions, action)) return reply({ error: 'Unknown parking action.' }, 400)
     const command = actions[action as keyof typeof actions]
-    const allowed = role === 'open' ? true : role === 'both'
+    // Open access covers the gates only. Rates, settings and the free list need the signed-in Owner.
+    const allowed = role === 'open' ? command.roles.includes('entry') || command.roles.includes('exit') : role === 'both'
       ? command.roles.includes('entry') || command.roles.includes('exit')
       : command.roles.includes(role)
     if (!allowed) return reply({ error: 'This device cannot perform that action.' }, 403)
@@ -575,17 +1116,20 @@ Deno.serve(async request => {
     for (let attempt = 0; attempt < 5; attempt++) {
       const { db, version } = await state()
       if (action === 'createEntry' && args.length === 4) args.push(null)
+      // Older devices send markPrinted(ticket) without saying slip or receipt; addFreeVehicle note is optional.
+      if ((action === 'markPrinted' || action === 'addFreeVehicle') && args.length === command.checks.length - 1) args.push(null)
       if (args.length !== command.checks.length || !command.checks.every((kind, index) => valid(kind, args[index], db))) {
         return reply({ error: 'Check the parking details and try again.' }, 400)
       }
       const commandFn = command.fn as (db: parking.DB, staff: parking.Staff, ...args: unknown[]) => unknown
       const atExit = action === 'markPrinted'
-        ? db.tickets.some(ticket => ticket.id === args[0] && ticket.status === 'exited')
+        ? args[1] === 'receipt' || (args[1] == null && db.tickets.some(ticket => ticket.id === args[0] && ticket.status === 'exited'))
         : action !== 'createEntry'
       const staffId = role === 'owner' || (role === 'open' && command.roles.length === 1 && command.roles[0] === 'owner') ? 'owner'
         : role === 'exit' || ((role === 'both' || role === 'open') && atExit) ? 'sunil' : 'ravi'
       const result = parking.runAction(db, staffId, (snapshot, staff) => {
-        const label = signedIn?.app_metadata?.parking_label ?? deviceLabel
+        // Who did it, as the Owner sees it in the Activity log: the POS's dashboard name, the Owner, or the open website.
+        const label = signedIn?.app_metadata?.parking_label ?? deviceLabel ?? (role === 'open' ? (staff.id === 'owner' ? 'Owner' : staff.id === 'sunil' ? 'Website · Exit gate' : 'Website · Entry gate') : role === 'owner' ? 'Owner' : undefined)
         return commandFn(snapshot, label ? { ...staff, name: label } : staff, ...args)
       })
       const saved = await saveState(db, version)
