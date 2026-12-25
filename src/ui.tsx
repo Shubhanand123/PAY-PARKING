@@ -72,4 +72,5 @@ export function Toast({ msg, tone = 'ok', onDone }: { msg: string; tone?: 'ok' |
   return <div className={'toast toast-' + tone} role="status">{msg}</div>
 }
 
+export const complaintUrl = (id: string) => location.href.split('#')[0] + '#/complaint/' + id
 export const ticketUrl = (token: string) => location.href.split('#')[0] + '#/t/' + token

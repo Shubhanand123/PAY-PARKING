@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { fmtDT, type DB, type Ticket } from './engine'
-import { COMPLAINT_TYPES, MAX_PHOTOS, RETENTION_DAYS, SMILEYS, STATUS_LABEL, customerComplaints, validMobile, type ComplaintType } from './complaints'
+import { COMPLAINT_TYPES, MAX_PHOTOS, RETENTION_DAYS, SMILEYS, STATUS_LABEL, customerComplaints, validMobile, type ComplaintType, type Rating } from './complaints'
 import * as api from './care-api'
 import './care.css'
 
@@ -10,7 +10,7 @@ export function CustomerCare({ db: given, t, token }: { db: DB; t: Ticket; token
   const [fresh, setFresh] = useState<DB>()
   useEffect(() => setFresh(undefined), [given]) // the next poll brings the same data
   const db = fresh ?? given
-  const [sheet, setSheet] = useState(false)
+  const [sheet, setSheet] = useState<'complaint' | 'feedback'>()
   const [msg, setMsg] = useState('')
   const rating = (db.ratings ?? []).find(r => r.ticketId === t.id)
   const mine = customerComplaints(db, t).sort((a, b) => b.at - a.at)
@@ -22,16 +22,19 @@ export function CustomerCare({ db: given, t, token }: { db: DB; t: Ticket; token
     <>
       <section className="cp-card cc-rate">
         <h2 className="cp-h">{rating ? 'Thank you for your rating' : 'How was your parking?'}</h2>
-        <div className="cc-faces" role="radiogroup" aria-label="Rate your visit">
-          {SMILEYS.map(s => <button key={s.score} role="radio" aria-checked={rating?.score === s.score} className={rating?.score === s.score ? 'on' : ''} onClick={() => void rate(s.score)}>
-            <span aria-hidden="true">{s.face}</span><small>{s.label}</small></button>)}
-        </div>
-        {rating && rating.score <= 2 && !mine.length && <p className="cp-note">Sorry about that. <button className="link" onClick={() => setSheet(true)}>Tell us what went wrong</button> and we will reply here.</p>}
+        <Faces score={rating?.score} onPick={score => void rate(score)} />
+        {rating && rating.score <= 2 && !mine.length && <p className="cp-note">Sorry about that. <button className="link" onClick={() => setSheet('complaint')}>Raise a complaint</button> and we will reply here.</p>}
         {msg && <p className="cp-note bad" role="alert">{msg}</p>}
-        <button className="btn btn-ghost cc-raise" onClick={() => setSheet(true)}>Raise a complaint</button>
+        {rating?.comment && <p className="cc-said">“{rating.comment}”</p>}
+        <div className="cc-acts">
+          <button className="btn btn-ghost" onClick={() => setSheet('feedback')}>{rating?.comment ? 'Change feedback' : 'Give feedback'}</button>
+          <button className="btn btn-ghost" onClick={() => setSheet('complaint')}>Raise a complaint</button>
+        </div>
+        <p className="cp-fine">Feedback needs no name or number. For a complaint, you get a number and our reply on this page.</p>
       </section>
       {mine.map(c => <ComplaintThread key={c.id} c={c} token={token} onFresh={setFresh} />)}
-      {sheet && <ComplaintSheet db={db} token={token} onClose={() => setSheet(false)} onDone={d => { setFresh(d); setSheet(false) }} />}
+      {sheet === 'complaint' && <ComplaintSheet db={db} token={token} onClose={() => setSheet(undefined)} onDone={d => { setFresh(d); setSheet(undefined) }} />}
+      {sheet === 'feedback' && <FeedbackSheet rating={rating} token={token} onClose={() => setSheet(undefined)} onDone={d => { setFresh(d); setSheet(undefined) }} />}
     </>
   )
 }
@@ -52,7 +55,7 @@ function ComplaintThread({ c, token, onFresh }: { c: ReturnType<typeof customerC
       <p className="cp-fine">{COMPLAINT_TYPES[c.type]} · {fmtDT(c.at)}{c.photos ? ` · ${c.photos} photo${c.photos > 1 ? 's' : ''}` : ''}</p>
       <div className="cx-thread">
         {thread.map((m, i) => <div key={i} className={'cx-msg ' + (m.from === 'owner' ? 'from-owner' : 'from-me')}><p>{m.text}</p><small>{m.from === 'owner' ? 'Parking office' : 'You'} · {fmtDT(m.at)}</small></div>)}
-        {!c.messages.some(m => m.from === 'owner') && <p className="cp-fine">We have your complaint and will reply on this page. Keep this page or your slip.</p>}
+        {!c.messages.some(m => m.from === 'owner') && <p className="cp-fine">We have your complaint and will reply on this page. Note the number <b className="num">{c.id}</b>: if you lose the slip, <a href={'#/complaint/' + c.id}>check the status</a> with it and your mobile number.</p>}
       </div>
       {c.status !== 'closed'
         ? <form className="cc-reply" onSubmit={e => void send(e)}>
@@ -63,6 +66,42 @@ function ComplaintThread({ c, token, onFresh }: { c: ReturnType<typeof customerC
       {msg && <p className="cp-note bad" role="alert">{msg}</p>}
     </section>
   )
+}
+
+/** A smiley and a few words. No name, no mobile, no reply expected. */
+function FeedbackSheet({ rating, token, onClose, onDone }: { rating?: Rating; token: string; onClose: () => void; onDone: (db: DB) => void }) {
+  const [score, setScore] = useState<number | undefined>(rating?.score)
+  const [text, setText] = useState(rating?.comment ?? '')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', esc); return () => removeEventListener('keydown', esc) }, [onClose])
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!score) { setMsg('Choose a smiley.'); return }
+    if (!text.trim()) { setMsg('Write a few words.'); return }
+    setBusy(true); setMsg('')
+    try { onDone((await api.rateVisit(token, score, text)).db) } catch (err) { setMsg((err as Error).message); setBusy(false) }
+  }
+  return createPortal(
+    <div className="cc-backdrop" onClick={onClose}>
+      <form className="cc-sheet" role="dialog" aria-modal="true" aria-label="Give feedback" onClick={e => e.stopPropagation()} onSubmit={e => void submit(e)}>
+        <div className="cc-grab" aria-hidden="true" />
+        <div className="cc-sheet-head"><h2>Give feedback</h2><button type="button" className="link" onClick={onClose}>Close</button></div>
+        <Faces score={score} onPick={setScore} />
+        <label className="lbl" htmlFor="cc-fb">What was good, or what should we improve?</label>
+        <textarea id="cc-fb" className="field" rows={4} maxLength={300} value={text} onChange={e => setText(e.target.value)} />
+        <p className="cp-fine">We read every message but do not reply to feedback. If you need an answer, raise a complaint instead.</p>
+        {msg && <p className="cp-note bad" role="alert">{msg}</p>}
+        <button className="btn btn-primary btn-xl" disabled={busy}>{busy ? 'Sending…' : 'Send feedback'}</button>
+      </form>
+    </div>, document.body)
+}
+
+function Faces({ score, onPick }: { score?: number; onPick: (score: number) => void }) {
+  return <div className="cc-faces" role="radiogroup" aria-label="Rate your visit">
+    {SMILEYS.map(s => <button type="button" key={s.score} role="radio" aria-checked={score === s.score} className={score === s.score ? 'on' : ''} onClick={() => onPick(s.score)}>
+      <span aria-hidden="true">{s.face}</span><small>{s.label}</small></button>)}
+  </div>
 }
 
 function ComplaintSheet({ db, token, onClose, onDone }: { db: DB; token: string; onClose: () => void; onDone: (db: DB) => void }) {

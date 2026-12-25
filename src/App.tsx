@@ -32,7 +32,7 @@ const isPosLink = (value: string) => /^(?:pos|pair-pos)\//.test(value)
 
 // Public pages (no sign-in): privacy policy, parking terms, report check.
 const PublicPages = lazy(() => import('./Legal').then(m => ({ default: m.PublicPage })))
-const isPublic = (r: string) => r === 'privacy' || r === 'terms' || r === 'verify' || r.startsWith('verify/')
+const isPublic = (r: string) => r === 'privacy' || r === 'terms' || r === 'complaint' || r.startsWith('complaint/') || r === 'verify' || r.startsWith('verify/')
 
 export default function App() {
   const [r, setR] = useState(route())
@@ -278,7 +278,7 @@ function ParkingApp({ db, role: given, signOut, offline = false }: { db: DB; rol
 /** Test APK only: every screen one tap away, since the customer's phone cannot reach this device's copy. */
 function TestBar() {
   return <nav className="test-bar" aria-label="Test build">
-    <b>TEST</b><a href="#/entry">Entry</a><a href="#/exit">Exit</a><a href="#/owner">Owner</a><a href="#/privacy">Privacy</a><a href="#/terms">Terms</a><a href="#/verify">Check report</a>
+    <b>TEST</b><a href="#/entry">Entry</a><a href="#/exit">Exit</a><a href="#/owner">Owner</a><a href="#/privacy">Privacy</a><a href="#/terms">Terms</a><a href="#/verify">Check report</a><a href="#/complaint">Complaint status</a>
   </nav>
 }
 
