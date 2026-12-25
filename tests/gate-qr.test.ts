@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { checkedUpiText } from '../supabase/functions/parking/razorpay.ts'
 import { billFor, createEntry, gateQrExpired, runAction, seed, type DB } from '../src/engine.ts'
 
 test('gate UPI QR: reason shown when refused; an expired one gives the phone payment back to the customer', async () => {
@@ -26,6 +27,7 @@ test('gate UPI QR: reason shown when refused; an expired one gives the phone pay
       : Response.json({ id: 'qr_Gate', status: 'active', payment_amount: payload.payment_amount, image_url: 'https://rzp.io/rzp/x' })
     if (url.pathname === '/v1/payments/qr_codes/qr_Gate/close') { closed.push('qr_Gate'); return Response.json({}) }
     if (url.pathname === '/v1/payments/qr_codes/qr_Gate/payments') return Response.json({ items: qrPayments })
+    if (url.hostname === 'rzp.io') return new Response('', { status: 404 }) // picture not readable: the gate still gets the picture link
     if (url.pathname === '/v1/orders') return Response.json({ ...payload, id: 'order_Phone' })
     if (url.pathname === '/rest/v1/parking_devices') return Response.json([{ role: 'exit' }])
     if (url.pathname === '/rest/v1/parking_runtime') {
@@ -66,4 +68,13 @@ test('gate UPI QR: reason shown when refused; an expired one gives the phone pay
     assert.equal(snapshot.db.tickets[0].onlineCheckout!.byCustomer, true)
     assert.equal(snapshot.db.tickets[0].oldCheckouts![0].orderId, 'qr_Gate')
   } finally { globalThis.fetch = originalFetch; runtime.Deno = before }
+})
+
+test('the QR text is used only when it matches this QR and amount', () => {
+  const text = 'upi://pay?am=10.00&cu=INR&mc=7523&mode=22&pa=shop.rzp@bank&pn=Shop&tr=AbCdEf12345678qrv2'
+  assert.equal(checkedUpiText(text, 'qr_AbCdEf12345678', 1000), text) // exactly as Razorpay wrote it, merchant code included
+  assert.equal(checkedUpiText(text, 'qr_AbCdEf12345678', 2000), undefined)
+  assert.equal(checkedUpiText(text, 'qr_Other', 1000), undefined)
+  assert.equal(checkedUpiText('https://rzp.io/x', 'qr_AbCdEf12345678', 1000), undefined)
+  assert.equal(checkedUpiText(undefined, 'qr_AbCdEf12345678', 1000), undefined)
 })
