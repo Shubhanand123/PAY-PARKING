@@ -632,5 +632,5 @@ body:has(.test-bar) { padding-bottom: 56px; }
 @media print { .test-bar { display: none; } }
 
 /* Razorpay's own QR picture (used when it sends no plain QR text): the whole poster, large enough to scan */
-.q9-code.poster { width: min(100%, 380px); aspect-ratio: auto; }
+.q9-code.poster { width: min(100%, 380px); aspect-ratio: auto; flex: none; }
 .q9-code.poster img { width: 100%; height: auto; max-height: 62dvh; image-rendering: auto; }
