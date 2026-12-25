@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { dur, prettyPlate, rupees, type Ticket } from './engine'
+import { dur, GATE_QR_MS as VALID_MS, prettyPlate, rupees, type Ticket } from './engine'
 import { callParkingPayment } from './parking-api'
 import { chime } from './done'
 import { Ico, QR } from './ui'
@@ -9,7 +9,6 @@ type PaymentStatus = { success: boolean; status: 'paid' | 'exited'; revision: nu
 type Code = { text?: string; image?: string; link?: boolean }
 
 const NO_QR = 'Direct UPI QR is not switched on for this Razorpay account, so no QR was shown. Ask Razorpay support to enable "QR Codes". Take cash for now.'
-const VALID_MS = 30 * 60_000 // Razorpay closes the QR after 30 minutes (close_by on the server)
 
 /**
  * Q9 "Scan & pay" at the exit gate: Razorpay's single-use UPI QR for the exact amount, a 30-minute timer,
@@ -108,14 +107,17 @@ export function PosPay({ t, amount, vehicle, lines = [], paid, onRevision, onDon
   // Only a plain QR goes in the box. An older QR that came as Razorpay's full picture is replaced once by a plain one.
   const pictureOnly = Boolean(code?.image && !code.text)
   const remade = useRef(false)
+  // Still only a picture after that: show Razorpay's picture. It is payable; no QR at all would stop UPI at the gate.
+  const [showPicture, setShowPicture] = useState(false)
   useEffect(() => {
     if (!pictureOnly || paid || remade.current || busyRef.current) return
     remade.current = true
-    void remake()
+    void remake().finally(() => setShowPicture(true))
   }, [pictureOnly, paid]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const picture = pictureOnly && showPicture && !busy ? code?.image : undefined
   const mm = String(Math.floor(left / 60000)).padStart(2, '0'), ss = String(Math.floor(left / 1000) % 60).padStart(2, '0')
-  const state = paid ? 'paid' : expired ? 'expired' : code?.text ? 'waiting' : 'making'
+  const state = paid ? 'paid' : expired ? 'expired' : code?.text || picture ? 'waiting' : 'making'
 
   return (
     <section className={'q9 q9-' + state} aria-label="Pay by UPI">
@@ -131,8 +133,8 @@ export function PosPay({ t, amount, vehicle, lines = [], paid, onRevision, onDon
       </div>
 
       <div className="q9-card">
-        <div className="q9-code">
-          {code?.text ? <QR text={code.text} size={480} level="M" /> : <div className="q9-ph" />}
+        <div className={'q9-code' + (picture ? ' poster' : '')}>
+          {code?.text ? <QR text={code.text} size={480} level="M" /> : picture ? <img src={picture} alt="UPI payment QR code" /> : <div className="q9-ph" />}
           {state === 'paid' && <div className="q9-over ok"><span className="q9-tick"><Ico n="check" size={40} /></span><b>{rupees(amount)} received</b><small>Opening the receipt…</small></div>}
           {state === 'expired' && <div className="q9-over"><b>QR expired</b><small>It was valid for 30 minutes. Make a new one for the amount due now.</small>
             <button className="btn btn-primary" disabled={busy} onClick={() => void remake()}><Ico n="qr" /> Make new QR</button></div>}
@@ -148,7 +150,7 @@ export function PosPay({ t, amount, vehicle, lines = [], paid, onRevision, onDon
             <button className="link" disabled={busy} onClick={() => void check()}>Check payment</button>
           </div>}
         </div>
-        <p className="q9-note">Scan with any UPI app{code?.text ? <> · valid <b className="num">{mm}:{ss}</b></> : ''}</p>
+        <p className="q9-note">Scan with any UPI app{code?.text || picture ? <> · valid <b className="num">{mm}:{ss}</b></> : ''}</p>
       </div>
 
       <p className={'q9-status ' + state} role="status">

@@ -11,7 +11,7 @@ import { nativeApp, PlateReader, testBuild } from './native'
 import { cancelTicket, createEntry, logLookup, markPrinted, recordExit, takeCash } from './actions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  activeTariff, billFor, charge, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
+  activeTariff, billFor, gateQrExpired, charge, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
   isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
 } from './engine'
 import { printSlip } from './print'
@@ -606,7 +606,9 @@ function TicketQR({ token }: { token: string }) {
 
 export function Customer({ db, token }: { db: DB; token: string }) {
   const now = useNow(30000)
-  const t = db.tickets.find(x => x.token === token)
+  const found = db.tickets.find(x => x.token === token)
+  // An expired gate QR no longer counts: show today's amount and let the customer pay here (the server closes the old QR).
+  const t = found && gateQrExpired(found, now) ? { ...found, onlineCheckout: undefined } : found
   if (!t) return <div className="cp-card cp-center"><h2>Ticket not found</h2><p className="muted">Please ask the attendant at the gate.</p></div>
   const tv = db.tariffs.find(x => x.id === t.tariffId)!
   const r = tv.rates[t.category]

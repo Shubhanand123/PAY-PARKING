@@ -498,6 +498,14 @@ export function settleOnlinePayment(db: DB, staff: Staff, ticket: Ticket, orderI
 }
 
 /** Put the open online payment aside (it was replaced or switched to cash). If the customer still pays it later, settleLatePayment records it. */
+/** The gate's UPI QR is payable for 30 minutes (close_by on the server). */
+export const GATE_QR_MS = 30 * MIN
+
+/** The gate opened a UPI QR for this ticket and its 30 minutes are over: nobody can pay it any more. */
+export function gateQrExpired(t: Ticket, now: number) {
+  return Boolean(t.onlineCheckout?.orderId.startsWith('qr_') && !t.upiCheck && now >= t.onlineCheckout.billedAt + GATE_QR_MS)
+}
+
 export function retireCheckout(t: Ticket, now = Date.now()) {
   const o = t.onlineCheckout
   if (!o) return
