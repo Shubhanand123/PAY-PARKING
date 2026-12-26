@@ -85,6 +85,11 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,t
 .ps2{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,6vw,96px);align-items:center;background:#fff;color:#1b4ac2;padding:clamp(56px,7vw,96px) var(--pad)}
 .d2 .care .line{color:#fff}
 
+.pc{position:relative;display:block;container-type:inline-size;width:100%;aspect-ratio:4/5;background:#1b4ac2;color:#fff;border-radius:6%/4.8%;overflow:hidden;text-align:left}.pc>*{position:absolute}
+.pc .ln{left:9%;right:9%;top:6.5%;bottom:33%;border:2.2cqw solid #fff;border-bottom:0}.pc img{position:absolute;left:50%;top:52%;max-width:none;transform:translate(-50%,-50%) rotate(-90deg);filter:drop-shadow(2.4cqw 1.6cqw 1.2cqw rgba(6,16,60,.55))}
+.pc>b{left:4%;right:4%;bottom:14.5%;text-align:center;font:700 15.4cqw/.86 Road,Impact,sans-serif;white-space:nowrap}.pc>span{left:9%;right:9%;bottom:5%;display:flex;justify-content:space-between;font-size:5.1cqw;font-weight:700;line-height:1.1}
+#dlgb .pc{max-width:320px;justify-self:center}.pco{display:block;width:min(100%,190px);border-radius:12px;box-shadow:0 0 0 2px #7fa3ee}.pco:hover{box-shadow:0 0 0 4px #fff}
+
 /* 3 white showroom */
 .d3 .top{display:grid;overflow:hidden}.d3 .hd .in{background:var(--navy);color:#fff}
 .stage{position:relative;height:clamp(230px,38vw,600px)}
