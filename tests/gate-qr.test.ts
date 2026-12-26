@@ -72,9 +72,12 @@ test('gate UPI QR: reason shown when refused; an expired one gives the phone pay
 
 test('the QR text is used only when it matches this QR and amount', () => {
   const text = 'upi://pay?am=10.00&cu=INR&mc=7523&mode=22&pa=shop.rzp@bank&pn=Shop&tr=AbCdEf12345678qrv2'
-  assert.equal(checkedUpiText(text, 'qr_AbCdEf12345678', 1000), text) // exactly as Razorpay wrote it, merchant code included
-  assert.equal(checkedUpiText(text, 'qr_AbCdEf12345678', 2000), undefined)
-  assert.equal(checkedUpiText(text, 'qr_Other', 1000), undefined)
-  assert.equal(checkedUpiText('https://rzp.io/x', 'qr_AbCdEf12345678', 1000), undefined)
-  assert.equal(checkedUpiText(undefined, 'qr_AbCdEf12345678', 1000), undefined)
+  assert.equal(checkedUpiText(text, 1000), text) // exactly as Razorpay wrote it, merchant code included
+  assert.equal(checkedUpiText(text, 2000), undefined)
+  // As seen live: Razorpay's number in the QR is not the QR's id. It must still be used, or the gate loses the plain QR.
+  const live = 'upi://pay?am=260.00&cu=INR&mc=7523&mode=22&pa=shop.rzp@rxairtel&pn=Shop&tn=Payment&tr=UGe8tPo2Tao9D4qrv2'
+  assert.equal(checkedUpiText(live, 26000), live)
+  assert.equal(checkedUpiText('upi://pay?am=10.00&pa=shop@bank', 1000), undefined) // no number: Razorpay could not match the payment
+  assert.equal(checkedUpiText('https://rzp.io/x', 1000), undefined)
+  assert.equal(checkedUpiText(undefined, 1000), undefined)
 })

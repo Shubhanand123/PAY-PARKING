@@ -75,16 +75,18 @@ export async function createRazorpayQr(credentials: RazorpayCredentials, amount:
   })
   // This account gets the QR only as a branded picture. Read the UPI text out of that very picture, every time.
   // Never build it from a saved pattern: on 26 Dec 2026 Razorpay's own QRs carried merchant code mc=7523 while
-  // the copied text (25 Nov) still had mc=7349, the likely reason a payment was refused.
+  // the copied text (25 Nov) still had mc=7349, and their number (tr) was no longer the QR's id: payments were refused.
   if (!qr.image_content && qr.image_url) qr.image_content = await upiTextFromPicture(qr.image_url, qr.id, amount)
   return qr
 }
 
-/** The UPI text only if it is a QR for this id and this amount; otherwise the gate shows Razorpay's picture itself. */
-export function checkedUpiText(text: string | undefined, qrId: string, amount: number) {
+/** The UPI text only if it is a payment QR for this amount; otherwise the gate shows Razorpay's picture itself.
+ *  Its number (tr) is not compared with the QR's id: seen live on 26 Dec 2026, qr_UGe8tPamykp2uj carries tr=UGe8tPo2Tao9D4qrv2.
+ *  The picture's address came in the same Razorpay answer as the id, so it is this QR's picture. */
+export function checkedUpiText(text: string | undefined, amount: number) {
   if (!text || !/^upi:\/\/pay\?/i.test(text)) return undefined
   const query = new URLSearchParams(text.slice(text.indexOf('?') + 1))
-  return Math.round(Number(query.get('am')) * 100) === amount && query.get('tr')?.includes(qrId.slice(3)) ? text : undefined
+  return Math.round(Number(query.get('am')) * 100) === amount && query.get('pa') && query.get('tr') ? text : undefined
 }
 
 async function upiTextFromPicture(url: string, qrId: string, amount: number) {
@@ -98,7 +100,7 @@ async function upiTextFromPicture(url: string, qrId: string, amount: number) {
       ? (await import('npm:pngjs@7.0.0')).PNG.sync.read(bytes)
       : (await import('npm:jpeg-js@0.4.4')).default.decode(bytes, { useTArray: true })
     const pixels = new Uint8ClampedArray(picture.data.buffer, picture.data.byteOffset, picture.data.byteLength)
-    const text = checkedUpiText(jsQR(pixels, picture.width, picture.height)?.data, qrId, amount)
+    const text = checkedUpiText(jsQR(pixels, picture.width, picture.height)?.data, amount)
     if (!text) throw new Error('no matching UPI text in the picture')
     return text
   } catch (error) {
