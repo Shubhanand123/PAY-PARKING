@@ -120,7 +120,8 @@ export const fmtDT = (t: number) => `${fmtDate(t)}, ${fmtTime(t)}`
 export const istDay = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: IST }) // YYYY-MM-DD
 export const istHour = (t: number) => Number(new Date(t).toLocaleString('en-GB', { timeZone: IST, hour: '2-digit', hour12: false }))
 export function dur(ms: number) {
-  const m = Math.max(0, Math.round(ms / MIN)); const h = Math.floor(m / 60)
+  // Whole minutes, like the bill: 15h 0m 40s is shown (and billed) as 15h 0m, not 15h 1m.
+  const m = Math.max(0, Math.floor(ms / MIN)); const h = Math.floor(m / 60)
   return h ? `${h}h ${m % 60}m` : `${m}m`
 }
 

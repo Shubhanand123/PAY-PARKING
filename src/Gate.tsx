@@ -519,7 +519,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
           </div>
           <div className="tk2-sub"><span className="veh-chip"><Ico n={cat?.icon ?? 'car'} size={20} />{cat?.name}</span><span className="muted small">{t.id}</span>{phonePaid > 0 && !b.duePaise ? <Pill tone="ok">Paid online</Pill> : <StatusPill t={t} />}{confirmLost && <Pill tone="warn">Found by plate</Pill>}</div>
           {menu && <div className="tk2-menu"><button className="link danger" onClick={() => { setMenu(false); setCancelling(true) }}><Ico n="x" size={16} /> Cancel this ticket</button></div>}
-          <SlabBar from={t.entryAt} to={now} firstHours={rate.firstHours} firstPaise={rate.firstPaise} perHourPaise={rate.perHourPaise} />
+          <SlabBar from={t.entryAt} to={now} firstHours={rate.firstHours} firstPaise={rate.firstPaise} perHourPaise={rate.perHourPaise} total={charge(Math.floor((now - t.entryAt) / 60000), rate, tv.graceMin).total} />
         </div>
         {phonePaid > 0 && <div className={'banner ' + (b.duePaise ? 'banner-warn' : 'banner-ok')}><Ico n={b.duePaise ? 'warn' : 'check'} /><div>
           {b.duePaise ? <><b>Paid {rupees(phonePaid)} on phone.</b> Stayed longer: collect {rupees(b.duePaise)} for the extra time.</> : <><b>Bill already cleared on phone · {rupees(phonePaid)}.</b> Nothing to collect. Give the receipt.</>}
@@ -654,7 +654,7 @@ export function Customer({ db, token }: { db: DB; token: string }) {
   const cat = db.categories.find(c => c.id === t.category)
   const b = billFor(db, t, now)
   const end = t.exitAt ?? (t.status === 'inside' ? now : t.billedAt ?? now)
-  const minutes = Math.max(0, (end - t.entryAt) / 60000)
+  const minutes = Math.max(0, Math.floor((end - t.entryAt) / 60000)) // whole minutes, like the bill
   const extra = Math.max(0, Math.ceil(minutes / 60) - r.firstHours)
   const inGrace = minutes <= tv.graceMin
   const s = db.settings
@@ -753,9 +753,11 @@ export function TimeStrip({ from, to, live }: { from: number; to: number; live: 
 }
 
 /** Exit bill time bar: in → now, with the first slab and the extra hours marked. */
-function SlabBar({ from, to, firstHours, firstPaise, perHourPaise }: { from: number; to: number; firstHours: number; firstPaise: number; perHourPaise: number }) {
+function SlabBar({ from, to, firstHours, firstPaise, perHourPaise, total }: { from: number; to: number; firstHours: number; firstPaise: number; perHourPaise: number; total: number }) {
   const minutes = Math.max(0, Math.floor((to - from) / 60000)) // whole minutes, like the bill
   const extra = Math.max(0, Math.ceil(minutes / 60) - firstHours)
+  // Longer than a day, or at the daily maximum: the hours alone don't add up to the bill, so show the total instead.
+  const plain = firstPaise + extra * perHourPaise === total
   const span = Math.max(minutes, firstHours * 60)
   const first = Math.min(minutes, firstHours * 60) / span
   return (
@@ -766,7 +768,7 @@ function SlabBar({ from, to, firstHours, firstPaise, perHourPaise }: { from: num
         <div className="r"><small>Now</small><b className="num">{fmtTime(to)}</b></div>
       </div>
       <div className="slab-bar"><i className="a" style={{ width: first * 100 + '%' }} /><i className="b" style={{ width: (minutes / span - first) * 100 + '%' }} /></div>
-      <div className="slab-foot"><span>First {firstHours}h · {rupees(firstPaise)}</span>{extra > 0 && <span>+{extra} hour{extra > 1 ? 's' : ''} · {rupees(extra * perHourPaise)}</span>}</div>
+      <div className="slab-foot"><span>First {firstHours}h · {rupees(firstPaise)}</span>{extra > 0 && <span>{plain ? `+${extra} hour${extra > 1 ? 's' : ''} · ${rupees(extra * perHourPaise)}` : `Total ${rupees(total)}`}</span>}</div>
     </div>
   )
 }

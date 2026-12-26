@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { billFor, billNow, createEntry, GATE_QR_MS, gateQrOutdated, publishTariff, retireCheckout, seed, takeCash } from '../src/engine.ts'
+import { billFor, billNow, charge, createEntry, dur, GATE_QR_MS, gateQrOutdated, publishTariff, retireCheckout, seed, takeCash } from '../src/engine.ts'
 
 const MIN = 60_000, HOUR = 60 * MIN
 
@@ -46,4 +46,21 @@ test('cash after closing the old QR collects the full amount', () => {
   const paid = takeCash(db, db.staff.find(s => s.id === 'sunil')!, ticket.id, ticket.rev, 7000)
   assert.equal(paid.totalPaise, 7000)
   assert.equal(paid.receipt!.totalPaise, 7000)
+})
+
+test('every minute of the first 24 hours: free time, first 4 h, then each started hour', () => {
+  const rate = { firstHours: 4, firstPaise: 1000, perHourPaise: 500, capPaise: 0 }
+  for (let m = 0; m < 24 * 60; m++) {
+    let due = m <= 2 ? 0 : 1000
+    for (let from = 4 * 60; from < m; from += 60) due += 500 // a new hour starts one minute after 4:00, 5:00, ...
+    assert.equal(charge(m, rate, 2).total, due, `${m} min`)
+  }
+})
+
+test('the stay shown on screen is the stay that is billed, to the second', () => {
+  const { db, ticket } = parked()
+  for (const [seconds, shown, due] of [[2 * 60 + 59, '2m', 0], [3 * 60, '3m', 1000], [4 * 3600 + 59, '4h 0m', 1000], [4 * 3600 + 60, '4h 1m', 1500], [15 * 3600 + 59, '15h 0m', 6500], [15 * 3600 + 60, '15h 1m', 7000]] as const) {
+    assert.equal(dur(seconds * 1000), shown)
+    assert.equal(billNow(db, ticket, ticket.entryAt + seconds * 1000).duePaise, due, shown)
+  }
 })
