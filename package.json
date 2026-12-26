@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "build:single": "SINGLEFILE=1 tsc -b && SINGLEFILE=1 vite build",
+    "build:customer-preview": "tsc -b && SINGLEFILE=1 CUSTOMER_PREVIEW=1 vite build --mode demo && cp public/parker-logo.png dist-customer/",
     "deploy": "npm run build && wrangler pages deploy dist"
   },
   "dependencies": {

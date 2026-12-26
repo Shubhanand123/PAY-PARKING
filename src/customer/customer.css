@@ -1,0 +1,68 @@
+/* Customer website. Light on purpose, like the ticket page. */
+.ca { --navy: #16245c; --blue: #1747c8; position: relative; min-height: 100%; display: flex; flex-direction: column; background: #f3f7fe; color: #141a22; color-scheme: light; }
+.ca h1, .ca h2, .ca p { margin: 0; }
+.ca button, .ca-ask button { cursor: pointer; }
+.ca-logo { height: 30px; width: auto; }
+.ca-main, .ca-second { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 60px; border: 0; border-radius: 18px; font-size: 20px; font-weight: 800; background: #1747c8; color: #fff; }
+.ca-second { min-height: 52px; font-size: 16px; font-weight: 700; background: #e7efff; color: #16245c; }
+.ca-fine { font-size: 14px; color: #465160; } .ca-fine.left { margin-top: 18px; }
+.ca-plate { display: inline-block; padding: 3px 14px; border: 2px solid #0a0a0a; border-radius: 8px; background: #fff; color: #0a0a0a; font-size: 18px; font-weight: 800; letter-spacing: .06em; }
+
+/* sign in */
+.ca-in { display: flex; flex-direction: column; background: var(--navy); color: #fff; padding: 28px 24px; text-align: center; align-items: center; }
+.ca-in .ca-logo { height: 44px; }
+.ca-hello { padding: 56px 0 44px; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+.ca-hello h1 { font-size: 36px; line-height: 1.12; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+.ca-hello p { font-size: 18px; color: #d1e0ff; }
+.ca-google { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 58px; border: 0; border-radius: 16px; background: #fff; color: #1f1f1f; font-size: 18px; font-weight: 700; }
+
+.ca-main.light { background: #ffd15c; color: #141a22; margin-bottom: 12px; }
+.ca-how h2 { font-size: 24px; margin-bottom: 14px; } .ca-how h3 { margin: 0; font-size: 18px; } .ca-how p { margin-bottom: 18px; color: #333b47; }
+.ca-login { position: sticky; bottom: 0; z-index: 6; display: grid; gap: 4px; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); background: #16245c; color: #fff; text-align: center; }
+.ca-login b { font-size: 18px; } .ca-login span { font-size: 14px; color: #d1e0ff; } .ca-login .ca-google { margin-top: 8px; min-height: 52px; }
+
+/* home */
+.ca-top { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: var(--navy); }
+.ca-top button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: #ffffff22; color: #fff; font-weight: 700; font-size: 15px; }
+.ca-hero { background: var(--navy); color: #fff; padding: 8px 18px 26px; border-radius: 0 0 28px 28px; display: grid; gap: 14px; }
+.ca-none { text-align: center; padding: 34px 0; display: grid; gap: 6px; } .ca-none h1 { font-size: 30px; font-weight: 800; } .ca-none p { color: #d1e0ff; }
+.ca-active { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 14px 0; border: 0; background: none; color: #fff; font-size: 17px; }
+.ca-active + .ca-active { border-top: 1px solid #ffffff33; }
+.ca-amt { font-size: 60px; line-height: 1.15; letter-spacing: -.02em; font-weight: 800; margin-top: 8px; }
+.ca-open { margin-top: 12px; min-height: 44px; display: grid; place-items: center; padding: 0 20px; border-radius: 12px; background: #fff; color: #16245c; font-weight: 800; }
+.ca-body { padding: 18px; display: flex; flex-direction: column; gap: 22px; }
+.ca-body h2 { font-size: 17px; font-weight: 800; margin-bottom: 4px; }
+.ca-car, .ca-old { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 64px; padding: 8px 2px; border: 0; border-bottom: 1px solid #d9e0ec; background: none; text-align: left; font-size: 17px; }
+.ca-car span, .ca-old span { display: flex; flex-direction: column; } .ca-car small, .ca-old small { font-size: 14px; color: #465160; }
+.ca-car input { appearance: none; flex: none; width: 54px; height: 32px; margin: 0; border-radius: 99px; background: #7a879a; position: relative; cursor: pointer; transition: background-color .15s; }
+.ca-car input::after { content: ""; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.ca-car input:checked { background: #017a61; } .ca-car input:checked::after { transform: translateX(22px); }
+.ca-name { font-size: 24px; font-weight: 800; }
+.ca-row { min-height: 54px; border: 1px solid #c4cdda; border-radius: 14px; background: #fff; color: #16245c; font-weight: 700; font-size: 17px; } .ca-row.bad { color: #b72c2f; }
+.ca-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 8px; background: var(--navy); color: #fff; }
+.ca-bar button { width: 48px; height: 48px; display: grid; place-items: center; border: 0; background: none; color: inherit; } .ca-bar h1 { font-size: 19px; font-weight: 800; }
+.ca-receipt { padding: 14px; } .ca-receipt .cp-plate { font-size: 16px; letter-spacing: .03em; } /* the full number must fit beside the status */
+
+/* Is this your car? */
+.ca-ask { width: min(390px, 100%); max-width: none; margin: auto auto 0; padding: 26px 20px calc(20px + env(safe-area-inset-bottom)); border: 0; border-radius: 26px 26px 0 0; background: #fff; color: #141a22; text-align: center; color-scheme: light; }
+.ca-ask[open] { display: grid; gap: 12px; justify-items: center; animation: ca-up .25s var(--ease) both; }
+.ca-ask::backdrop { background: rgb(6 22 60 / 60%); }
+.ca-ask h2 { margin: 6px 0 0; font-size: 28px; font-weight: 800; } .ca-ask p { margin: 0 0 6px; color: #333b47; }
+@keyframes ca-up { from { transform: translateY(40px); opacity: 0; } }
+
+/* Owner's preview only */
+.pv { max-width: 390px; margin: 0 auto; padding: 18px 0 14px; text-align: center; }
+.pv h1 { font-size: 19px; margin: 0; } .pv p { margin: 2px 0 0; font-size: 14px; }
+.pv-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 12px; padding: 4px; border-radius: 14px; background: var(--color-bg-subtle); box-shadow: inset 0 0 0 1px var(--color-border); }
+.pv-tabs button { min-height: 44px; border: 0; border-radius: 11px; background: none; color: inherit; font-size: 14px; font-weight: 700; cursor: pointer; } .pv-tabs [aria-pressed=true] { background: #16245c; color: #fff; }
+.pv .pv-hint { margin-top: 10px; font-weight: 700; }
+.pv-end button { min-height: 44px; border: 0; background: none; color: inherit; text-decoration: underline; font-weight: 700; cursor: pointer; }
+.pv-phone { position: relative; width: min(390px, 100%); height: 720px; margin: 0 auto; overflow-y: auto; border-radius: 30px; background: #f3f7fe; box-shadow: 0 0 0 8px #05091c, 0 20px 44px rgb(0 0 0 / 22%); scrollbar-width: none; }
+.pv-note { position: sticky; top: 10px; z-index: 20; display: flex; flex-direction: column; width: calc(100% - 20px); margin: 10px 10px -86px; min-height: 76px; justify-content: center; padding: 12px 16px; border: 0; border-radius: 18px; background: #fff; color: #141a22; text-align: left; font-size: 15px; box-shadow: 0 10px 30px rgb(0 0 0 / 35%); cursor: pointer; animation: ca-up .3s var(--ease) both; } .pv-note b { font-size: 16px; }
+.ca-scan { background: #0a0f1f; color: #fff; }
+.pv-cam { padding: 18px; text-align: center; font-weight: 700; }
+.pv-view { flex: 1; display: grid; place-items: center; }
+.pv-slip { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 26px; border-radius: 4px; background: #fff; color: #111; transform: rotate(-2deg); font-size: 18px; } .pv-slip small { color: #555; }
+.pv-act { display: grid; gap: 10px; padding: 18px; }
+@media (max-width: 430px) { .pv { padding-inline: 14px; } .pv-phone { width: 100%; border-radius: 0; box-shadow: none; height: 640px; } }
+@media (prefers-reduced-motion: reduce) { .ca-ask[open], .pv-note { animation: none; } .ca-car input, .ca-car input::after { transition: none; } }
