@@ -15,7 +15,7 @@ Work branch: `claude/receipts`. Live site = branch `codex/pay-parking-live` (Clo
 - **Booking and passes are sample only** (`extras: false` in `live.ts` hides them). Still needed: server storage, payment, and the check on the POS/ANPR. Prices are samples.
 - Pass: `pass3d.ts` (three.js, loaded only when a pass shows). Owner's choice: 8 designs, `tyre` is the main one, turned by hand, design changed with a separate button. Vehicle models: `mockups/render/glb.py` then `pack.py`.
 - A typed number never opens receipts; following a car needs a slip at most 7 days old (`CLAIM_DAYS`). Someone holding another person's fresh slip could still add that car.
-- Go live: migration `202612270001_customer_accounts.sql` → Edge Function → Google/Apple in Supabase with the site address in Redirect URLs → publish `dist-site` on the new domain. The slip QR address (`ticketUrl`) also has to move to that domain.
+- Go live: migration `202612270001_customer_accounts.sql` → Edge Function → Google/Apple in Supabase with `https://parkerparking.com/**` and `https://www.parkerparking.com/**` in Redirect URLs → publish `dist-site` on `parkerparking.com` (www redirects there). The slip QR address (`ticketUrl`) also has to move to that domain.
 
 ## Built, not live (test only)
 - APK 3.12 release (new YOLOX finder + 4-corner straightening, auto focus, auto light). 3.13/3.14 ideas (multi-frame vote, night brightening) exist as debug builds from another session.
