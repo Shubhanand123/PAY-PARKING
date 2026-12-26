@@ -15,7 +15,7 @@ const slipInAddress = () => { const token = tokenIn(location.hash); return token
 
 export function Web({ api }: { api: Api }) {
   const [info, setInfo] = useState<SiteInfo | null>(null), [person, setPerson] = useState<Person | null>(null), [account, setAcc] = useState<AccountView>(NOTHING), [plans, setPlans] = useState(EMPTY)
-  const [sheet, setSheet] = useState<Sheet | null>(slipInAddress), [note, setNote] = useState(''), phone = useMedia('(max-width:700px)'), dlg = useRef<HTMLDialogElement>(null), known = useRef<Set<string>>(undefined)
+  const [sheet, setSheet] = useState<Sheet | null>(slipInAddress), [note, setNote] = useState(''), phone = useMedia('(max-width:700px)'), dlg = useRef<HTMLDialogElement>(null), known = useRef<Set<string>>(undefined), paying = useRef(false)
   const close = useCallback(() => { setSheet(null); if (tokenIn(location.hash)) history.replaceState(null, '', location.pathname + location.search) }, [])
   const setAccount = useCallback((a: AccountView) => {
     // A car of theirs has just come in: say so, once.
@@ -45,7 +45,12 @@ export function Web({ api }: { api: Api }) {
       e => { if (gone) return; setNote(e instanceof Error ? e.message : 'Try again.'); void api.logout() })
     return () => { gone = true; clearTimeout(timer) }
   }, [api, person, setAccount])
-  useEffect(() => { const d = dlg.current; if (!d) return; if (sheet && !d.open) d.showModal(); if (!sheet && d.open) d.close(); d.scrollTop = 0 }, [sheet])
+  useEffect(() => { const d = dlg.current; if (!d) return; if (sheet && !d.open && !paying.current) d.showModal(); if (!sheet && d.open) d.close(); d.scrollTop = 0 }, [sheet])
+  // Razorpay's window cannot be used behind our open dialog: step aside while it is on screen, then come back.
+  useEffect(() => {
+    const f = (e: Event) => { const d = dlg.current, open = (e as CustomEvent<boolean>).detail; if (!d || paying.current === open) return; if (open) { paying.current = true; d.close() } else { paying.current = false; if (d.childElementCount && d.querySelector('#dlgb')?.childElementCount) d.showModal() } }
+    addEventListener('pay-window', f); return () => removeEventListener('pay-window', f)
+  }, [])
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 9000); return () => clearTimeout(t) }, [note])
 
   const ctx = useMemo<Ctx>(() => {
@@ -72,6 +77,6 @@ export function Web({ api }: { api: Api }) {
     {api.sample && <div className="demo"><span>Sample, not live</span>{!person && <button onClick={() => { close(); api.sample!.fill(); scrollTo(0, 0) }}>See after login</button>}{person && <button onClick={() => { close(); api.sample!.arrive(); void api.account().then(setAccount); scrollTo(0, 0) }}>My car comes in</button>}<button onClick={() => { close(); api.sample!.reset(); scrollTo(0, 0) }}>Start again</button></div>}
     <main id="page-top">{phone ? <Phone /> : <Floor />}</main>
     <p className="toast" role="status" data-on={Boolean(note)}>{note}</p>
-    <dialog ref={dlg} aria-label="PARKER" onClose={close} onClick={e => { if (e.target === e.currentTarget) close() }}><button className="x" onClick={close} aria-label="Close">×</button><div id="dlgb">{sheet && <SheetBody s={sheet} />}</div></dialog>
+    <dialog ref={dlg} aria-label="PARKER" onClose={() => { if (!paying.current && !dlg.current?.open) close() }} onClick={e => { if (e.target === e.currentTarget) close() }}><button className="x" onClick={close} aria-label="Close">×</button><div id="dlgb">{sheet && <SheetBody s={sheet} />}</div></dialog>
   </Site>
 }
