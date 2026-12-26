@@ -1,6 +1,7 @@
 // Feedback and complaints (step 7, 28 Nov 2026). The customer reaches them from the QR on the slip or receipt
 // (the ticket page), so every complaint is tied to a real ticket and nobody needs an account.
-//  * Smiley rating: one per ticket, can be changed.
+//  * Feedback: a smiley, with a few words if the customer likes. One per ticket, can be changed. No name or mobile.
+//  * Status without the slip: complaint number + the mobile given with it opens the same ticket page (findComplaint).
 //  * Complaint: name, mobile, type, message, up to 3 photos, consent. Number SKC-C-YYMM-NNN.
 //    The customer follows it on the same ticket page and can write back; the Owner replies from the dashboard.
 //  * Internal notes are for the Owner only and are never sent to the customer page.
@@ -81,6 +82,22 @@ export const rateVisit = (db: DB, token: string, score: number, comment?: string
   if (old) Object.assign(old, r); else ratings.push(r)
   if (!old) log(db, customer, 'feedback', `Rating ${'★'.repeat(score)}${'☆'.repeat(5 - score)}`, t.id)
   return r
+}
+
+/** Complaint number as people type it: small letters, spaces or missing dashes are fine. */
+export const normComplaintNo = (v: string) => {
+  const m = /^(?:SKC)?C?(\d{4})(\d{3,})$/.exec(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+  return m ? `SKC-C-${m[1]}-${m[2]}` : ''
+}
+
+/** Status check without the slip: the complaint number and the mobile given with it, together, open the ticket page.
+ *  One answer for "no such number" and "other mobile", so nobody can find out which complaints exist. */
+export function findComplaint(db: DB, id: string, mobile: string) {
+  const no = normComplaintNo(id), phone = normMobile(mobile)
+  const c = no ? (db.complaints ?? []).find(x => x.id === no && x.mobile === phone) : undefined
+  const t = c && db.tickets.find(x => x.id === c.ticketId)
+  if (!t) throw new Refused('No complaint matches this number and mobile. Check both and try again.')
+  return { token: t.token }
 }
 
 export type ComplaintInput = { name: string; mobile: string; type: string; message: string; consent: boolean }

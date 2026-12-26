@@ -58,6 +58,18 @@ test('server: complaints, privacy of owner data, reports, day closing and histor
   assert.equal((await call('customerRate', [ticket.token, 5, null])).status, 200)
   assert.equal((await call('customerMessage', [ticket.token, made.body.result.id, 'Any update?'])).status, 200)
 
+  // Written feedback, and the status check without the slip: number and mobile must both match.
+  assert.equal((await call('customerRate', [ticket.token, 4, 'Clean and well lit'])).status, 200)
+  assert.equal(snapshot.db.ratings!.length, 1)
+  assert.equal(snapshot.db.ratings![0].comment, 'Clean and well lit')
+  const no = made.body.result.id as string
+  assert.deepEqual((await call('findComplaint', [no.toLowerCase().replaceAll('-', ' '), '+91 98220 12345'])).body, { result: { token: ticket.token } })
+  const wrongMobile = await call('findComplaint', [no, '9822012346']), wrongNumber = await call('findComplaint', ['SKC-C-2001-999', '9822012345'])
+  assert.equal(wrongMobile.status, 409)
+  assert.deepEqual(wrongMobile.body, wrongNumber.body, 'the same answer, so nobody learns which complaints exist')
+  assert.equal((await call('findComplaint', [no])).status, 400)
+  assert.equal((await call('findComplaint', [no, { $ne: '' }])).status, 400)
+
   // The gates (open access) never receive complaints, ratings, reports or cash closes, and cannot act on them.
   const gate = await call('snapshot', [])
   assert.equal(gate.body.snapshot.db.complaints, undefined)
