@@ -20,6 +20,7 @@ async function call<T>(action: string, args: unknown[] = [], mine = false): Prom
   return data
 }
 const mine = async (action: string, ...args: unknown[]) => (await call<{ account: AccountView }>(action, args, true)).result.account
+let watch: (() => void) | undefined // starts listening for the person, for a login that stays on the page
 const later = () => Promise.reject(new Error('This is not open yet.'))
 
 export const api: Api = {
@@ -34,21 +35,32 @@ export const api: Api = {
   // Supabase says which sign-ins the owner has switched on, so a button shows only when it works.
   providers: async () => {
     const s = await fetch(new URL(url).origin + '/auth/v1/settings', { headers: { apikey: key } }).then(r => r.json()) as { external?: Record<string, boolean> }
-    return (['google', 'apple'] as Provider[]).filter(p => s.external?.[p])
+    // Email needs the owner's own mail sender in Supabase, which the settings do not tell, so it has its own switch.
+    return (['google', 'apple', 'email'] as Provider[]).filter(p => s.external?.[p] && (p !== 'email' || import.meta.env.VITE_EMAIL_LOGIN === 'true'))
   },
   login: async provider => {
     const { error } = await (await auth()).auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname, ...(provider === 'google' ? { queryParams: { prompt: 'select_account' } } : {}) } })
     if (error) throw new Error('Login did not open. Try again.')
     await new Promise(() => {}) // the page is leaving for Google or Apple
   },
+  sendCode: async email => {
+    const { error } = await (await auth()).auth.signInWithOtp({ email })
+    if (error) throw new Error(error.status === 429 ? 'Wait a minute, then ask for a new code.' : error.code === 'email_address_invalid' ? 'Check the email address.' : 'The code was not sent. Try again.')
+  },
+  checkCode: async (email, code) => {
+    const { error } = await (await auth()).auth.verifyOtp({ email, token: code, type: 'email' })
+    if (error) throw new Error(error.status === 429 ? 'Too many tries. Wait a minute and try again.' : error.status === 403 ? 'That code is not right, or it is too old. Check it, or send a new one.' : 'The code was not checked. Try again.')
+    watch?.()
+  },
   logout: async () => { await (await auth()).auth.signOut({ scope: 'local' }) },
   onPerson: f => {
-    if (!known()) { f(null); return () => {} }
-    let off = () => {}, gone = false
-    void auth().then(c => {
+    let off = () => {}, gone = false, on = false
+    const start = () => { if (on || gone) return; on = true; void auth().then(c => {
       const { data } = c.auth.onAuthStateChange((_e, s) => { const m = s?.user.user_metadata as { full_name?: string; name?: string } | undefined; f(s ? { name: m?.full_name ?? m?.name ?? '' } : null) })
       off = () => data.subscription.unsubscribe(); if (gone) off()
-    }).catch(() => f(null))
+    }).catch(() => { on = false; f(null) }) }
+    watch = start
+    if (known()) start(); else f(null)
     return () => { gone = true; off() }
   },
 

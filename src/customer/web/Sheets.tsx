@@ -10,11 +10,18 @@ import { Apple, B, clock, cost, day, daysLeft, Err, Google, hrs, Ico, look, pass
 import type { Provider } from './data'
 
 function Login({ why }: { why?: string }) {
-  const { api } = useSite(), [ways, setWays] = useState<Provider[]>(), { error, busy, run } = useTry()
+  const { api } = useSite(), [ways, setWays] = useState<Provider[]>(), { error, busy, run, setError } = useTry(), [email, setEmail] = useState(''), [sent, setSent] = useState('')
   useEffect(() => { let gone = false; void api.providers().then(w => { if (!gone) setWays(w) }, () => { if (!gone) setWays([]) }); return () => { gone = true } }, [api])
+  const send = (to: string) => run(async () => { await api.sendCode(to); setSent(to) })
+  if (sent) return <><h2>Type the code</h2><p>We sent a code to <b className="mail">{sent}</b>. No email? Look in Spam.</p>
+    <form onSubmit={e => { e.preventDefault(); const code = String(new FormData(e.currentTarget).get('code')).replace(/\D/g, ''); void run(() => api.checkCode(sent, code)) }}>
+      <label>Code<input className="plate" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,12}" title="The numbers in the email" autoFocus required /></label><Err>{error}</Err><button className="b main" disabled={busy}>Login</button></form>
+    <button className="lnk" disabled={busy} onClick={() => void send(sent)}>Send a new code</button> <button className="lnk" disabled={busy} onClick={() => { setSent(''); setError('') }}>Change email</button>
+    {api.sample && <p className="fine">Sample: no email is sent. The code is 123456.</p>}</>
   return <><h2>{why ?? 'Login to PARKER'}</h2>{ways?.length === 0 ? <p>Login is not open yet. You can still scan your slip and see the bill.</p> : <p>No password to remember.</p>}
     {ways?.includes('google') && <button className="b goog" disabled={busy} onClick={() => void run(() => api.login('google'))}><Google />Continue with Google</button>}
     {ways?.includes('apple') && <button className="b appl" disabled={busy} onClick={() => void run(() => api.login('apple'))}><Apple />Continue with Apple</button>}
+    {ways?.includes('email') && <>{ways.length > 1 && <p className="or">or use your email</p>}<form onSubmit={e => { e.preventDefault(); void send(email.trim()) }}><label>Email<input type="email" name="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required /></label><button className="b line" disabled={busy}>Send me a code</button></form></>}
     {api.sample && <p className="fine">Sample: this only shows the page after login. No real account is used.</p>}<Err>{error}</Err></>
 }
 

@@ -43,8 +43,10 @@ export const api: Api = {
   write: async (token, id, text) => { care.customerMessage(db, token, id, text); return page(find(token)) },
   find: async (no, mobile) => care.findComplaint(db, no, mobile).token,
 
-  providers: async () => ['google', 'apple'],
+  providers: async () => ['google', 'apple', 'email'],
   login: async () => { person = { name: 'Sample Customer' }; tell() },
+  sendCode: async () => {},
+  checkCode: async (_email, code) => { if (code !== '123456') throw new Error('That code is not right. Check it, or send a new one.'); person = { name: 'Sample Customer' }; tell() },
   logout: async () => { person = null; tell() },
   onPerson: f => { listeners.add(f); f(person); return () => { listeners.delete(f) } },
 

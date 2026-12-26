@@ -4,7 +4,7 @@ import type { ComplaintInput } from '../../complaints'
 import type { AccountView, SiteInfo } from '../account'
 import type { Design } from './pass-types'
 
-export type Provider = 'google' | 'apple'
+export type Provider = 'google' | 'apple' | 'email'
 export type Person = { name: string }
 export type Booking = { id: string; plate: string; at: number; hours: number; paise: number }
 export type Pass = { id: string; no: string; plate: string; category: string; name: string; days: number; from: number; till: number; design: Design }
@@ -25,7 +25,10 @@ export interface Api {
 
   providers(): Promise<Provider[]>
   /** On the real site this leaves the page and comes back signed in. */
-  login(p: Provider): Promise<void>
+  login(p: Exclude<Provider, 'email'>): Promise<void>
+  /** Email: we send a code, they type it here. They stay on this page. */
+  sendCode(email: string): Promise<void>
+  checkCode(email: string, code: string): Promise<void>
   logout(): Promise<void>
   onPerson(f: (p: Person | null) => void): () => void
 
