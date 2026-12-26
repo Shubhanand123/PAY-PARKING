@@ -5,7 +5,8 @@ import type { AccountView, SiteInfo } from '../account'
 import type { Design } from './pass-types'
 
 export type Provider = 'google' | 'apple' | 'email'
-export type Person = { name: string }
+/** From Google or Apple: shown only to the person themselves. */
+export type Person = { name: string; email: string }
 export type Booking = { id: string; plate: string; at: number; hours: number; paise: number }
 export type Pass = { id: string; no: string; plate: string; category: string; name: string; days: number; from: number; till: number; design: Design }
 export type Plan = { id: string; name: string; days: number; paise: number }

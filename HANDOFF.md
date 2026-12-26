@@ -47,3 +47,9 @@ Business name, address, GSTIN, grievance-officer name + phone/email (for receipt
 
 ## Rules
 Commits end with the Co-Authored-By/Claude-Session lines the session gives. Never commit secrets. Training: see `training/README.md`. iOS app is not set up (Android/Capacitor only).
+
+## Live since 27 Dec 2026 (release PR 6)
+- Mumbai function `parking` v14 = commit e96bfd3, a plain one-line stub, no wrapper. Previous version: commit c0309a0 (see /mnt/project-files/parking/backups).
+- UPI fault, confirmed in the server log of 26 Dec: the copied QR text had the wrong merchant code (7349, Razorpay's own: 7523) and the wrong payment number (`tr` is no longer the QR's id).
+- Customer website: second Cloudflare Pages project, branch `codex/pay-parking-live`. Build command `npm run build:site && rm -rf dist && mv dist-site dist`, output `dist`
+  (wrangler.jsonc sets the output folder to `dist` for every Pages project of this repository).

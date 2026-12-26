@@ -44,9 +44,9 @@ export const api: Api = {
   find: async (no, mobile) => care.findComplaint(db, no, mobile).token,
 
   providers: async () => ['google', 'apple', 'email'],
-  login: async () => { person = { name: 'Sample Customer' }; tell() },
+  login: async () => { person = { name: 'Asha Naik', email: 'asha@example.com' }; tell() },
   sendCode: async () => {},
-  checkCode: async (_email, code) => { if (code !== '123456') throw new Error('That code is not right. Check it, or send a new one.'); person = { name: 'Sample Customer' }; tell() },
+  checkCode: async (_email, code) => { if (code !== '123456') throw new Error('That code is not right. Check it, or send a new one.'); person = { name: 'Asha Naik', email: 'asha@example.com' }; tell() },
   logout: async () => { person = null; tell() },
   onPerson: f => { listeners.add(f); f(person); return () => { listeners.delete(f) } },
 
@@ -74,7 +74,7 @@ export const api: Api = {
   sample: {
     token: () => live().token,
     arrive: () => {
-      if (!person) { person = { name: 'Sample Customer' }; tell() }
+      if (!person) { person = { name: 'Asha Naik', email: 'asha@example.com' }; tell() }
       rows = answerCar(saveSlip(rows, live(), Date.now()).rows, live(), true, Date.now()); if (live().status === 'inside') leave(live()); enter(Date.now())
     },
     fill: () => {
@@ -83,7 +83,7 @@ export const api: Api = {
       void api.buy('GA03K4821', 'm', FIRST_DESIGN); void api.book(MINE, midnight(1) + 10 * HOUR, 4)
       const { id } = care.addComplaint(db, db.tickets[1].token, { name: 'Sample Customer', mobile: '9876543210', type: 'overcharge', message: 'I was charged for one extra hour.', consent: true })
       care.replyComplaint(db, db.staff.find(s => s.role === 'owner')!, id, 'We are checking the exit time with the gate. You will hear from us today.', false)
-      person = { name: 'Sample Customer' }; tell()
+      person = { name: 'Asha Naik', email: 'asha@example.com' }; tell()
     },
     reset: () => { start(); person = null; tell() },
   },

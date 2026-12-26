@@ -71,4 +71,7 @@ export const passOf = (p: Plans, plateNo: string) => p.passes.find(x => x.plate 
 export const look = (p: Pass) => ({ plate: plate(p.plate), category: p.category, name: p.name, till: p.till, no: p.no, daysLeft: daysLeft(p.till) })
 export const STEPS = ['New', 'In progress', 'Resolved']
 export const stepOf = (s: string) => s === 'new' ? 0 : s === 'open' ? 1 : 2
+export const firstName = (p: Person) => p.name.split(/\s+/)[0].slice(0, 16)
+/** Whose account this is, with the way out. */
+export const Who = () => { const { person, act } = useSite(); return person && <div className="who"><i aria-hidden="true">{(person.name || person.email || 'P')[0].toUpperCase()}</i><p><b>{person.name || 'Your account'}</b>{person.email}</p><button className="out" onClick={() => act('logout')}>Logout</button></div> }
 export const Logo = () => { const { act } = useSite(); return <button className="logo" onClick={() => act('top')} aria-label="PARKER home"><i /></button> }

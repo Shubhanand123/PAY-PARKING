@@ -32,7 +32,7 @@ export function Web({ api }: { api: Api }) {
     const f = () => { const s = slipInAddress(); if (s) setSheet(s) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f)
   }, [])
   useEffect(() => api.onPerson(p => {
-    setPerson(old => old && p && old.name === p.name ? old : p)
+    setPerson(old => old && p && old.name === p.name && old.email === p.email ? old : p)
     if (!p) { known.current = undefined; setAcc(NOTHING); setPlans(EMPTY) }
   }), [api])
   // Signed in: read their parking, go on with what they wanted, then keep looking for a car that comes in.
