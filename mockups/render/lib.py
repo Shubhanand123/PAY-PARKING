@@ -1,4 +1,4 @@
-import bpy,bmesh,math,random,sys
+import bpy,bmesh,math,random,sys,os
 from mathutils import Vector as V, Matrix
 R=math.radians
 def reset():

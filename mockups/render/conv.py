@@ -8,11 +8,11 @@ def grade(f,a):
             ys,xs=np.where(m); print('patch',xs.min(),xs.max(),ys.min(),ys.max()); k=Image.fromarray((m*255).astype('uint8')).filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(5)); h=xs.max()-xs.min()+30
             a.paste(a.getpixel(((int(xs.min())+int(xs.max()))//2+15,int(ys.min())-22)),(0,0,a.width,a.height),k)
         return a
-    if f not in('s2','s2p','s2m'): return a
+    if f not in('s2','s2p'): return a
     x=np.asarray(a.convert('RGB')).astype(float); w=np.clip((x[...,2]-x[...,0])/np.maximum(x[...,2],1)*2-.55,0,1)[...,None]
     y=x*np.array([.60,.70,.98]); return Image.fromarray((x*(1-w)+y*w).clip(0,255).astype('uint8'))
 D='/home/claude/pay-parking/mockups/first-page/img/'
-for f in ['s1','s2','s3','s4','s5','s1p','s2p','s4p','s2m']:
+for f in ['s1','s2','s3','s4','s5','s1p','s2p','s4p']:
     if os.path.exists(f+'.png'):
         a=grade(f,Image.open(f+'.png')); a.save(D+f+'.webp',quality=86,method=5); print(f,a.size,os.path.getsize(D+f+'.webp')//1024)
 import glob
