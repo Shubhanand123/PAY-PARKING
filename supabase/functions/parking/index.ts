@@ -300,9 +300,11 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
   // Making the UPI QR at Razorpay takes about a second: start it now, while the records are read, instead of after.
   // If the ticket turns out to already have a QR, or the amount is wrong, this early QR is closed again.
   let early: Promise<Awaited<ReturnType<typeof createRazorpayQr>> | undefined> | undefined
+  let qrError = '' // Razorpay's own reason when it refuses the QR, shown at the gate
   if (action === 'create-order' && actor && payload.upi_qr === true && typeof payload.amount === 'number' && Number.isSafeInteger(payload.amount) && payload.amount >= 100 && payload.receipt === ticketId) {
     early = createRazorpayQr(razorpay, payload.amount, ticketId as string).catch((error: unknown) => {
-      console.error('Razorpay UPI QR failed for ' + ticketId + ': ' + (error instanceof Error ? error.message : String(error)))
+      qrError = error instanceof Error ? error.message : String(error)
+      console.error('Razorpay UPI QR failed for ' + ticketId + ': ' + qrError)
       return undefined
     })
   }
@@ -333,6 +335,14 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
         }
         parking.retireCheckout(fresh)
       }
+      // The gate opened a UPI QR (it does so whenever the exit bill is shown) but it expired unpaid:
+      // the customer may pay on their own phone again. Close it first, then make sure no money came in on it.
+      if (!actor && !providerOrder && parking.gateQrExpired(fresh, Date.now())) {
+        const old = fresh.onlineCheckout!
+        await closeRazorpayQr(razorpay, old.orderId)
+        if (await capturedQrPayment(razorpay, old.orderId, old.amount)) return reply({ error: 'This ticket was already paid at the exit counter. Tap Check payment status.' }, 409)
+        parking.retireCheckout(fresh)
+      }
       if (fresh.onlineCheckout) {
         dropEarly()
         const order = fresh.onlineCheckout
@@ -352,7 +362,6 @@ async function paymentRoute(action: PaymentRoute, payload: Record<string, unknow
         const receiptId = fresh.id + '-' + crypto.randomUUID().slice(0, 8)
         const quote = { amount, currency, receipt: receiptId, billedAt, totalPaise: bill.totalPaise } as const
         // UPI QR needs Razorpay's QR Codes feature on the account; without it, fall back to a payment link shown as a QR.
-        let qrError = ''
         const qr = early && !earlyUsed ? (earlyUsed = true, await early) : payload.upi_qr === true ? await createRazorpayQr(razorpay, amount, fresh.id).catch((error: unknown) => {
           qrError = error instanceof Error ? error.message : String(error)
           console.error('Razorpay UPI QR failed for ' + fresh.id + ': ' + qrError)
