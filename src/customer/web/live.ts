@@ -56,7 +56,7 @@ export const api: Api = {
   onPerson: f => {
     let off = () => {}, gone = false, on = false
     const start = () => { if (on || gone) return; on = true; void auth().then(c => {
-      const { data } = c.auth.onAuthStateChange((_e, s) => { const m = s?.user.user_metadata as { full_name?: string; name?: string } | undefined; f(s ? { name: m?.full_name ?? m?.name ?? '' } : null) })
+      const { data } = c.auth.onAuthStateChange((_e, s) => { const m = s?.user.user_metadata as { full_name?: string; name?: string } | undefined; f(s ? { name: (m?.full_name ?? m?.name ?? '').trim(), email: s.user.email ?? '' } : null) })
       off = () => data.subscription.unsubscribe(); if (gone) off()
     }).catch(() => { on = false; f(null) }) }
     watch = start

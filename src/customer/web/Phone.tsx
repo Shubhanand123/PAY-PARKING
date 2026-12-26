@@ -1,9 +1,9 @@
 // Phone: like an app. Blue picture on top, a white sheet over it, and the scan button always under the thumb.
 import { useState } from 'react'
-import { img, B, clock, cost, day, hrs, Ico, Logo, long, look, passOf, plate, rs, Side, stepOf, STEPS, useNow, useSite, weekday, type Act } from './parts'
+import { img, B, firstName, Who, clock, cost, day, hrs, Ico, Logo, long, look, passOf, plate, rs, Side, stepOf, STEPS, useNow, useSite, weekday, type Act } from './parts'
 import { COMPLAINT_TYPES } from '../../complaints'
 import { PassPic } from './PassView'
-import { Care, Foot, NoRates } from './Floor'
+import { About, Care, Foot, NoRates } from './Floor'
 
 function Tiles() {
   const { api, act } = useSite()
@@ -26,7 +26,7 @@ function Rates() {
 function Own() {
   const { api, account, plans, act, open, setAccount, setPlans, say } = useSite(), r = account.receipts, here = r.find(x => x.status === 'inside'), c = account.complaints[0]
   const quiet = (f: () => Promise<void>) => void f().catch(e => say(e instanceof Error ? e.message : 'Try again.'))
-  return <>{here && <B go={() => open({ k: 'bill', token: here.token })}>See the bill</B>}
+  return <><Who />{here && <B go={() => open({ k: 'bill', token: here.token })}>See the bill</B>}
     {plans.bookings.length > 0 && <section><h2>Booking</h2>{plans.bookings.map(b => { const [d, m] = day(b.at).split(' '); return <div className="tk" key={b.id}><p className="day"><b>{d}</b>{m}</p><p><strong>{clock(b.at)}</strong>{plate(b.plate)}<br />{hrs(b.hours)}, {b.paise ? rs(b.paise) + ' paid' : 'covered by pass'}</p><button aria-label={`Cancel ${weekday(b.at)}'s booking`} onClick={() => quiet(async () => setPlans(await api.cancel(b.id)))}>Cancel</button></div> })}</section>}
     {plans.passes.length > 0 && <section><h2>{plans.passes.length > 1 ? 'Passes' : 'Pass'}</h2>{plans.passes.map(p => { const l = look(p); return <button key={p.id} className="mp" onClick={() => open({ k: 'passcard', id: p.id })}><PassPic design={p.design} of={l} /><b>{l.plate}</b><span>{p.name} pass, till {day(p.till)}</span><i style={{ '--p': `${Math.min(100, Math.round(l.daysLeft / p.days * 100))}%` } as React.CSSProperties} /><span>{l.daysLeft} days left</span></button> })}</section>}
     {c && <section><h2>Complaint</h2><div className="cp"><p><b>{COMPLAINT_TYPES[c.type]}</b><span>{c.id}</span></p><ol>{STEPS.map((t, i) => <li key={t} className={i <= stepOf(c.status) ? 'ok' : ''} aria-current={i === stepOf(c.status) ? 'step' : undefined}>{t}</li>)}</ol><p>{c.messages.filter(m => m.from === 'owner').at(-1)?.text ?? 'We have it. Our reply will show here.'}</p><button onClick={() => act('complaints')}>See every step</button></div></section>}
@@ -39,9 +39,9 @@ export function Phone() {
   const { person, account, act, info } = useSite(), now = useNow(30_000), here = person && account.receipts.find(x => x.status === 'inside')
   return <div className={'d2' + (person ? ' in2' : '')}><section className="top"><header className="hd"><Logo /></header>{info?.phone && <button className="b gate" onClick={() => act('help')}><Ico n="tel" />Call gate</button>}
     <div className="ph">{here ? <div className="hero own"><p className="num">{plate(here.plate)}</p><Side c={here.category} /><div><h1>{rs(here.paise)}</h1><p><b>Parked now</b>{long(here.entryAt, now)}<br />since {clock(here.entryAt)}</p></div></div>
-      : <div className="hero"><h1>{person ? <>Your<br />parking.</> : <>Park easy.<br />Pay fast.</>}</h1><p>{person ? 'Scan your slip and the bill stays here.' : 'Scan the slip, see the bill. No login.'}</p><img src={img('m1_a.webp')} width="1080" height="900" alt="A PARKER bus, two cars, a scooter and a bike on the blue parking floor" /></div>}
+      : <div className="hero"><h1>{person ? firstName(person) ? <>Hello,<br />{firstName(person)}.</> : <>Your<br />parking.</> : <>Park easy.<br />Pay fast.</>}</h1><p>{person ? 'Scan your slip and the bill stays here.' : 'Scan the slip, see the bill. No login.'}</p><img src={img('m1_a.webp')} width="1080" height="900" alt="A PARKER bus, two cars, a scooter and a bike on the blue parking floor" /></div>}
       <div className="sheet">{person ? <Own /> : <Tiles />}</div><Rates />
-      <div className="more"><button onClick={() => act('lost')}>Lost your slip?</button><button onClick={() => act('privacy')}>Privacy</button>{person ? <button onClick={() => act('logout')}>Logout</button> : <button onClick={() => act('care')}>Track a complaint</button>}</div>
+      <div className="more"><button onClick={() => act('lost')}>Lost your slip?</button><button onClick={() => act('privacy')}>Privacy</button>{!person && <button onClick={() => act('care')}>Track a complaint</button>}</div>
       <nav className="dockm" aria-label="Quick"><button onClick={() => act('top')}><Ico n="home" />Home</button><button className="scan" onClick={() => act('scan')}><Ico n="qr" />Scan slip</button>{person ? <button onClick={() => act('cars')}><Ico n="car" />My cars</button> : <button onClick={() => act('login')}><Ico n="user" />Login</button>}</nav></div></section>
-    <Care /><Foot /></div>
+    <Care /><About /><Foot /></div>
 }
