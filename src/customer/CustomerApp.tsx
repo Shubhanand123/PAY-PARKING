@@ -10,7 +10,7 @@ import './customer.css'
 
 export type Screen = { at: 'home' | 'scan' | 'account' | 'book' | 'pass' | 'receipts' } | { at: 'receipt'; token: string; ask?: boolean }
 
-function GoogleButton({ onClick, label = 'Login with Google' }: { onClick: () => void; label?: string }) {
+export function GoogleButton({ onClick, label = 'Login with Google' }: { onClick: () => void; label?: string }) {
   return <button className="ca-google" onClick={onClick}>
       <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45 24.5c0-1.6-.1-2.8-.4-4H24v7.3h12c-.2 1.9-1.5 4.8-4.4 6.8v5.4h7c4.100-3.800 6.400-9.400 6.400-15.500z" /><path fill="#34A853" d="M24 46c5.900 0 10.900-1.900 14.500-5.300l-7-5.400c-1.900 1.300-4.400 2.200-7.500 2.200-5.800 0-10.700-3.800-12.400-9.100H4.400v5.600C8 41.100 15.400 46 24 46z" /><path fill="#FBBC05" d="M11.600 28.400c-.5-1.300-.7-2.800-.7-4.400s.3-3 .7-4.400V14H4.400C2.900 17 2 20.400 2 24s.9 7 2.400 10z" /><path fill="#EA4335" d="M24 10.500c4.100 0 6.900 1.800 8.500 3.300l6.200-6C34.900 4.200 29.900 2 24 2 15.400 2 8 6.900 4.400 14l7.200 5.600c1.700-5.300 6.600-9.100 12.400-9.100z" /></svg>
       {label}</button>
@@ -118,7 +118,7 @@ function Active({ db, t, now, open }: { db: DB; t: Ticket; now: number; open: ()
   </button>
 }
 
-function AskCar({ plate, answer }: { plate: string; answer: (mine: boolean) => void }) {
+export function AskCar({ plate, answer }: { plate: string; answer: (mine: boolean) => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current; d?.showModal(); return () => d?.close() }, [])
   return <dialog ref={ref} className="ca-ask" aria-labelledby="ca-ask-h" onCancel={e => e.preventDefault()}>
