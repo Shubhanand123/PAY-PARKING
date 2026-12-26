@@ -8,6 +8,7 @@
 //  * A number can also be typed, for bookings and passes. A typed number NEVER opens receipts: anyone can read a
 //    number plate, so receipts need a slip of that vehicle.
 import { billNow, isSupportedPlateFormat, normPlate, type DB, type Ticket } from '../engine.ts'
+import { PLANS } from '../passes.ts'
 import { customerComplaints, type CustomerComplaint } from '../complaints.ts'
 
 export type CarState = 'typed' | 'mine' | 'not_mine'
@@ -81,11 +82,25 @@ export function accountView(db: DB, rows: Rows, now: number, old: Ticket[] = [])
 export type SiteInfo = {
   siteName: string; address: string; phone: string; operator: string; gstin: string; graceMin: number
   rates: { id: string; name: string; firstHours: number; firstPaise: number; perHourPaise: number; capPaise: number }[]
+  /** Passes on sale: price in paise by vehicle type. Empty until the Owner sets prices. */
+  passes: { id: string; name: string; days: number; prices: Record<string, number> }[]
+  /** Vehicle types that can be booked. Empty until the Owner opens booking. */
+  booking: string[]
 }
-export function siteInfo(db: DB, now: number): SiteInfo {
+export function siteInfo(db: DB, now: number, canPay = true): SiteInfo {
   const { siteName, address, operator, gstin } = db.settings
   const phone = '' // owner, 27 Dec 2026: no gate number on the website yet. When there is one, return db.settings.phone here.
   const tariff = [...db.tariffs].filter(t => t.createdAt <= now).sort((a, b) => b.version - a.version)[0] ?? db.tariffs[0]
   return { siteName, address, phone, operator, gstin: gstin ?? '', graceMin: tariff.graceMin,
-    rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })) }
+    rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })),
+    passes: canPay ? PLANS.map(p => ({ ...p, prices: Object.fromEntries(db.categories.filter(c => c.active && db.passPrices?.[p.id]?.[c.id]).map(c => [c.id, db.passPrices![p.id][c.id]])) })).filter(p => Object.keys(p.prices).length) : [],
+    booking: canPay ? db.categories.filter(c => c.active && tariff.rates[c.id] && db.bookingSpaces?.[c.id]).map(c => c.id) : [] }
 }
+
+/** This person's bookings still to come and passes still running. */
+export type MyBooking = { id: string; plate: string; at: number; hours: number; paise: number }
+export type MyPass = { id: string; no: string; plate: string; category: string; name: string; days: number; from: number; till: number; design: string }
+export const myPlans = (db: DB, user: string, now: number): { bookings: MyBooking[]; passes: MyPass[] } => ({
+  bookings: (db.bookings ?? []).filter(b => b.user === user && b.status === 'booked' && b.at + b.hours * 3600_000 > now).sort((a, b) => a.at - b.at).map(({ id, plate, at, hours, paise }) => ({ id, plate, at, hours, paise })),
+  passes: (db.passes ?? []).filter(p => p.user === user && p.till >= now).sort((a, b) => a.from - b.from).map(({ id, no, plate, category, name, days, from, till, design }) => ({ id, no, plate, category, name, days, from, till, design })),
+})

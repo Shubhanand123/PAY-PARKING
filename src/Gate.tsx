@@ -12,8 +12,9 @@ import { cancelTicket, createEntry, logLookup, markPrinted, recordExit, takeCash
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   activeTariff, billFor, billNow, charge, gateQrExpired, gateQrOutdated, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
-  isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
+  isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeTitle, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
 } from './engine'
+import { activePass, bookingFor } from './passes'
 import { printSlip } from './print'
 import { readTicketQuery } from './numbers'
 import { Ico, Pill, QR, ticketUrl, useNow } from './ui'
@@ -26,7 +27,7 @@ import { alreadyInside, ticketCancelled } from './fx'
 function ReceiptCopy({ db, r, t }: { db: DB; r: Receipt; t: Ticket }) {
   const tv = db.tariffs.find(x => x.id === t.tariffId)
   const rt = tv?.rates[t.category]
-  const paidBy = (p: Receipt['payments'][number]) => p.kind === 'prepaid' ? 'Paid at entry' : p.phone ? `Paid online${p.at ? ' · ' + fmtTime(p.at) : ''}` : p.method === 'razorpay' ? 'Paid by UPI' : 'Paid in cash'
+  const paidBy = (p: Receipt['payments'][number]) => p.kind === 'prepaid' ? p.method === 'razorpay' ? 'Paid in booking' : 'Paid at entry' : p.phone ? `Paid online${p.at ? ' · ' + fmtTime(p.at) : ''}` : p.method === 'razorpay' ? 'Paid by UPI' : 'Paid in cash'
   return (
     <div className="slip" aria-label="Receipt">
       <div className="slip-sim">58 mm</div>
@@ -37,7 +38,7 @@ function ReceiptCopy({ db, r, t }: { db: DB; r: Receipt; t: Ticket }) {
       <div className="slip-s">Ph: {r.phone}</div>
       {r.gstin && <div className="slip-s">GSTIN: {r.gstin}</div>}
       <hr />
-      <div className="slip-big">{r.free ? 'RECEIPT · FREE' : 'PAYMENT RECEIPT'}</div>
+      <div className="slip-big">{r.free ? r.free.pass ? 'RECEIPT · PASS' : 'RECEIPT · FREE' : 'PAYMENT RECEIPT'}</div>
       <div className="slip-plate"><i>IND</i>{prettyPlate(r.plate)}</div>
       <div className="slip-row"><span>Receipt No.</span><b>{r.receiptNo}</b></div>
       <div className="slip-row"><span>Ticket No.</span><b>{r.ticketId}</b></div>
@@ -51,7 +52,7 @@ function ReceiptCopy({ db, r, t }: { db: DB; r: Receipt; t: Ticket }) {
       <div className="slip-row slip-tot"><span>TOTAL</span><b>{rupees(r.totalPaise)}</b></div>
       {r.payments.length > 0 && <div className="slip-paid-h">PAYMENTS</div>}
       {r.payments.map((p, i) => <div key={i} className="slip-row"><span>{paidBy(p)}</span><b>{rupees(p.amountPaise)}</b></div>)}
-      {r.free && <div className="slip-free">Free vehicle · {r.free.reason}<br />{rupees(r.free.waivedPaise)} waived</div>}
+      {r.free && <div className="slip-free">{freeTitle(r.free)} · {r.free.reason}<br />{r.free.pass ? 'Nothing to pay' : `${rupees(r.free.waivedPaise)} waived`}</div>}
       <div className="slip-qr-row"><TicketQR token={t.token} /><span>Scan to see this receipt on your phone, or to give feedback or raise a complaint.{tv && rt ? ` Rates: ${rupees(rt.firstPaise)} for the first ${rt.firstHours}h, then ${rupees(rt.perHourPaise)}/hr.` : ''}</span></div>
       <div className="slip-feedback"><b>Feedback or complaint?</b><br />Scan the QR above · we reply on that page</div>
       <div className="slip-foot"><b>Thank you for parking with us!</b><br />Drive safe · Issued by {r.issuedBy}</div>
@@ -186,6 +187,8 @@ export function Entry({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m:
   const chk = plate ? checkPlate(plate) : null
   const validPlate = isSupportedPlateFormat(plate)
   const already = plate.length >= 4 ? findActiveByPlate(db, plate) : undefined
+  const pass = validPlate ? activePass(db, plate, Date.now()) : undefined, booked = validPlate && !already ? bookingFor(db, plate, Date.now()) : undefined
+  const typeName = (id: string) => db.categories.find(c => c.id === id)?.name ?? id
   const tv = activeTariff(db)
   const prepaid = db.settings.payAtEntry && paymentTiming === 'before' && !already
   const rate = tv.rates[cat]
@@ -260,7 +263,10 @@ export function Entry({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m:
           {validPlate ? <Pill tone="ok">{chk.kind === 'bharat' ? 'Bharat series' : chk.kind === 'temporary' ? 'Temporary' : 'Valid format'} · {chk.pretty}</Pill> : <Pill tone="warn">Check the plate format, e.g. GA 01 AB 1234</Pill>}
           {conf !== null && <Pill tone="warn">Check the scanned plate</Pill>}
           {validPlate && freeVehicleFor(db, plate) && <Pill tone="ok">Free vehicle · {freeVehicleFor(db, plate)!.reason}</Pill>}
+          {pass && <Pill tone="ok">Pass · {typeName(pass.category)} · till {fmtDate(pass.till)}</Pill>}
+          {booked && <Pill tone="ok">Booked · {typeName(booked.category)} · {booked.hours} h{booked.paise ? ' · paid' : ''}</Pill>}
         </div>}
+        {cat && [pass, booked].map((x, i) => x && x.category !== cat && <div key={i} className="banner banner-warn"><Ico n="warn" /><div>This {i ? 'booking' : 'pass'} is for a {typeName(x.category)}. As a {typeName(cat)} the vehicle pays the normal rate.</div></div>)}
         {chk?.suggestion && isSupportedPlateFormat(chk.suggestion) && <button className="btn btn-ghost sug" onClick={() => { setPlate(chk.suggestion!); setConf(null) }}>Use {prettyPlate(chk.suggestion)}</button>}
         {conf !== null && /[VY]/.test(plate) && <p className="tiny muted">Check V and Y against the plate.</p>}
         {alternatives.length > 0 && <div className="chips" aria-label="Other camera readings">{alternatives.map(value =>
@@ -505,6 +511,8 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
             : label.includes('full day') ? 'Each full day is charged at the 24-hour maximum'
               : label.startsWith('Daily cap') ? `Never more than ${rupees(rate.capPaise)} per 24 hours`
                 : label.startsWith('Free vehicle') ? 'On the owner\'s free list'
+                : label.startsWith('Pass · ') ? 'Time covered by the customer\'s pass'
+                : label === 'Paid in booking' ? 'Paid on the website before coming'
                   : label === 'Paid at entry' ? 'Paid when the vehicle came in'
                     : label.startsWith('Minimum') ? 'The prepaid block is the minimum charge' : ''
     const upi = db.razorpayEnabled && b.duePaise >= 100 && navigator.onLine
@@ -536,7 +544,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
           </div>
         </div>
         <div className={'due-navy' + (b.duePaise ? '' : ' zero')}>
-          <div><b>{b.duePaise ? (phonePaid ? 'Extra to collect' : 'To collect') : b.free ? `Free · ${b.free.reason}` : phonePaid ? 'Already paid online' : 'Nothing due'}</b><small>Gate: Exit · as of {fmtTime(now)}</small></div>
+          <div><b>{b.duePaise ? (phonePaid ? 'Extra to collect' : 'To collect') : b.free ? `${b.free.pass ? 'Pass' : 'Free'} · ${b.free.reason}` : phonePaid ? 'Already paid online' : 'Nothing due'}</b><small>Gate: Exit · as of {fmtTime(now)}</small></div>
           <b className="num">{rupees(b.duePaise)}</b>
         </div>
         {staleBanner}
@@ -571,7 +579,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
               <Ico n="cash" size={24} /><span><b>Cash</b><small>received {rupees(b.duePaise)}</small></span></button>
           </div>
           : <div className="actionbar"><button className="btn btn-xl btn-success" disabled={busy} onClick={() => act('Done', async () => { const r = await takeCash(me.id, t.id, rev, 0); setRev(r.rev) })}>
-            <Ico n="check" size={24} /> {b.free ? `Free vehicle (${b.free.reason}) · Continue` : phonePaid ? 'Paid online · Give receipt' : 'Nothing due · Continue'}</button></div>)}
+            <Ico n="check" size={24} /> {b.free ? `${freeTitle(b.free)} (${b.free.reason}) · Continue` : phonePaid ? 'Paid online · Give receipt' : 'Nothing due · Continue'}</button></div>)}
       </div>
     )
   }

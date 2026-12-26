@@ -53,3 +53,12 @@ Commits end with the Co-Authored-By/Claude-Session lines the session gives. Neve
 - UPI fault, confirmed in the server log of 26 Dec: the copied QR text had the wrong merchant code (7349, Razorpay's own: 7523) and the wrong payment number (`tr` is no longer the QR's id).
 - Customer website: second Cloudflare Pages project, branch `codex/pay-parking-live`. Build command `npm run build:site && rm -rf dist && mv dist-site dist`, output `dist`
   (wrangler.jsonc sets the output folder to `dist` for every Pages project of this repository).
+
+
+## Passes and booking (27 Dec 2026)
+- Rules: `src/passes.ts` (shared by server, gates and the sample site). Bought on parkerparking.com, paid through Razorpay orders kept in `customer_orders`.
+- Nothing is sold until the Owner sets prices or spaces in Owner → Passes & booking.
+- The vehicle number is the pass, for one vehicle type. A slip is still printed; time inside the pass costs nothing.
+- Booking money moves to the ticket at entry ("Paid in booking"). Cancelled before the start: full refund. No-show: no refund.
+- If a page is closed before it can tell us about the payment, the webhook, the keep-awake ping or the next visit settles the order.
+- Pass money is shown only on that Owner page, not in the day closing or the reports.

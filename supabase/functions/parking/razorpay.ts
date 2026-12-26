@@ -134,13 +134,25 @@ export function fetchRazorpayPayment(credentials: RazorpayCredentials, paymentId
 }
 
 /** Full refund of a payment (used for a customer who paid twice). */
-export function refundRazorpayPayment(credentials: RazorpayCredentials, paymentId: string, amount: number) {
-  return request<{ id: string; amount: number; status: string }>(credentials, 'payments/' + paymentId + '/refund', { amount, speed: 'normal', notes: { reason: 'Paid twice for the same parking ticket' } })
+export function refundRazorpayPayment(credentials: RazorpayCredentials, paymentId: string, amount: number, reason = 'Paid twice for the same parking ticket') {
+  return request<{ id: string; amount: number; status: string }>(credentials, 'payments/' + paymentId + '/refund', { amount, speed: 'normal', notes: { reason } })
 }
 
 export async function findCapturedPayment(credentials: RazorpayCredentials, orderId: string) {
   const payments = await request<{ items: RazorpayPayment[] }>(credentials, 'orders/' + orderId + '/payments')
   return payments.items.find(payment => payment.status === 'captured')
+}
+
+/** Money received for this order and amount: captured, or authorized and captured by us now. Asked from Razorpay with our key. */
+export async function paidOrder(credentials: RazorpayCredentials, orderId: string, amount: number, paymentId?: string) {
+  const right = (p: RazorpayPayment) => p.order_id === orderId && p.amount === amount && p.currency === 'INR' && !(p.amount_refunded ?? 0)
+  const list = paymentId ? [await fetchRazorpayPayment(credentials, paymentId)] : (await request<{ items: RazorpayPayment[] }>(credentials, 'orders/' + orderId + '/payments')).items
+  const captured = list.find(p => p.status === 'captured' && right(p))
+  if (captured) return captured
+  const authorized = list.find(p => p.status === 'authorized' && right(p))
+  if (!authorized) return undefined
+  try { return await request<RazorpayPayment>(credentials, 'payments/' + authorized.id + '/capture', { amount, currency: 'INR' }) }
+  catch { const again = await fetchRazorpayPayment(credentials, authorized.id); return again.status === 'captured' ? again : undefined }
 }
 
 export async function verifyRazorpaySignature(secret: string, storedOrderId: string, paymentId: string, signature: string) {

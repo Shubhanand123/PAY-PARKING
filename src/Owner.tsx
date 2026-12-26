@@ -13,8 +13,9 @@ import { saveStart, saveEnd } from './done'
 import { Customers, FreeVehicles, OfflineChecks, TicketPaper } from './OwnerExtras'
 import { Complaints, ComplaintsCard, DayClosing, Reports, VehicleVisits } from './OwnerCare'
 import { historyTickets } from './care-api'
+import { Passes } from './OwnerPasses'
 
-type Tab = 'overview' | 'tickets' | 'customers' | 'complaints' | 'closing' | 'reports' | 'free' | 'audit' | 'rates' | 'settings' | 'devices'
+type Tab = 'overview' | 'tickets' | 'customers' | 'complaints' | 'closing' | 'reports' | 'passes' | 'free' | 'audit' | 'rates' | 'settings' | 'devices'
 
 export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, bad?: boolean) => void }) {
   const [tab, setTab] = useState<Tab>('overview')
@@ -23,7 +24,7 @@ export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string,
   const openComplaint = (id?: string) => { setComplaint(id); setTab('complaints') }
   const openTicket = (id: string) => { setTicketQ(id); setTab('tickets') }
   const openCount = (db.complaints ?? []).filter(c => c.status === 'new' || c.status === 'open').length
-  const tabs: [Tab, string, string][] = [['overview', 'Overview', 'chart'], ['tickets', 'Tickets', 'list'], ['customers', 'Customers', 'car'], ['complaints', openCount ? `Complaints · ${openCount}` : 'Complaints', 'warn'], ['closing', 'Day closing', 'cash'], ['reports', 'Reports', 'dl'], ['free', 'Free vehicles', 'check'], ['audit', 'Activity log', 'list'], ['rates', 'Rates', 'rupee'], ['settings', 'Settings', 'gear']]
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', 'chart'], ['tickets', 'Tickets', 'list'], ['customers', 'Customers', 'car'], ['complaints', openCount ? `Complaints · ${openCount}` : 'Complaints', 'warn'], ['closing', 'Day closing', 'cash'], ['reports', 'Reports', 'dl'], ['passes', 'Passes & booking', 'key'], ['free', 'Free vehicles', 'check'], ['audit', 'Activity log', 'list'], ['rates', 'Rates', 'rupee'], ['settings', 'Settings', 'gear']]
   if (apiEnabled) tabs.push(['devices', 'POS devices', 'key'])
   return (
     <div className="owner">
@@ -37,6 +38,7 @@ export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string,
       {tab === 'closing' && <DayClosing db={db} me={me} toast={toast} />}
       {tab === 'reports' && <Reports db={db} toast={toast} />}
       {tab === 'customers' && <Customers db={db} me={me} toast={toast} />}
+      {tab === 'passes' && <Passes db={db} me={me} toast={toast} />}
       {tab === 'free' && <FreeVehicles db={db} me={me} toast={toast} />}
       {tab === 'audit' && <AuditLog db={db} />}
       {tab === 'rates' && <Rates db={db} me={me} toast={toast} />}
@@ -63,7 +65,7 @@ function Overview({ db, live }: { db: DB; live?: ReactNode }) {
     const lostSlip = db.audit.filter(a => a.kind === 'lookup_plate' && istDay(a.at) === today).length
     const reprints = db.audit.filter(a => a.kind === 'reprint' && istDay(a.at) === today).length
     const receiptReprints = db.audit.filter(a => a.kind === 'receipt_reprint' && istDay(a.at) === today).length
-    const freeToday = db.tickets.filter(t => t.free && t.billedAt && istDay(t.billedAt) === today)
+    const freeToday = db.tickets.filter(t => t.free && !t.free.pass && t.billedAt && istDay(t.billedAt) === today)
     const waivedToday = freeToday.reduce((sum, t) => sum + (t.free?.waivedPaise ?? 0), 0)
     const days = Array.from({ length: 7 }, (_, i) => istDay(now - (6 - i) * 864e5))
     const daily = days.map(d => ({ d, v: db.payments.filter(p => istDay(p.at) === d).reduce((a, p) => a + p.amountPaise, 0), n: db.tickets.filter(t => istDay(t.entryAt) === d).length }))
@@ -307,10 +309,11 @@ const KIND: Record<AuditKind, [string, 'ok' | 'warn' | 'bad' | 'info' | 'mute']>
   plate_fix: ['Plate fixed', 'warn'], payment: ['Payment', 'ok'], exit: ['Exit', 'ok'], cancel: ['Cancel', 'bad'], tariff: ['Rates', 'warn'],
   settings: ['Settings', 'warn'], duplicate_blocked: ['Duplicate blocked', 'warn'], login: ['Login', 'mute'],
   receipt_print: ['Receipt', 'mute'], receipt_reprint: ['Receipt reprint', 'warn'], free_vehicle: ['Free list', 'warn'],
+  pass: ['Pass', 'ok'], booking: ['Booking', 'info'],
   cash_close: ['Day closed', 'ok'], complaint: ['Complaint', 'warn'], feedback: ['Rating', 'info'], report: ['Report', 'mute'],
 }
 const ago = (t: number, now: number) => { const m = Math.round((now - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 24 * 60 ? `${Math.floor(m / 60)} h ago` : fmtDT(t) }
-const KIND_ICON: Partial<Record<AuditKind, string>> = { entry: 'car', exit: 'out', payment: 'cash', cancel: 'x', print: 'print', reprint: 'print', receipt_print: 'print', receipt_reprint: 'print', tariff: 'rupee', settings: 'gear', free_vehicle: 'check', lookup_plate: 'search', lookup_qr: 'qr', duplicate_blocked: 'warn', plate_fix: 'scan', login: 'key', cash_close: 'cash', complaint: 'warn', feedback: 'check', report: 'dl' }
+const KIND_ICON: Partial<Record<AuditKind, string>> = { entry: 'car', exit: 'out', payment: 'cash', cancel: 'x', print: 'print', reprint: 'print', receipt_print: 'print', receipt_reprint: 'print', tariff: 'rupee', settings: 'gear', free_vehicle: 'check', lookup_plate: 'search', lookup_qr: 'qr', duplicate_blocked: 'warn', plate_fix: 'scan', login: 'key', cash_close: 'cash', complaint: 'warn', feedback: 'check', report: 'dl', pass: 'key', booking: 'car' }
 function AuditRow({ a, now }: { a: DB['audit'][number]; now?: number }) {
   const [l, tone] = KIND[a.kind]
   return <div className={'arow tone-' + tone}>

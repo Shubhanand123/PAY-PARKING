@@ -2,12 +2,14 @@ import {
   capturedQrPayment, closeRazorpayQr, createRazorpayQr, razorpayQrId,
   cancelRazorpayLink, createRazorpayLink, createRazorpayOrder, fetchRazorpayLink, fetchRazorpayPayment, findCapturedPayment, RazorpayServiceError,
   razorpayLinkId, razorpayOrderId, razorpayPaymentId, razorpaySignature, verifyRazorpaySignature,
-  refundRazorpayPayment,
+  refundRazorpayPayment, paidOrder,
 } from './razorpay.ts'
 import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
 import { anyTicketId } from '../../../src/numbers.ts'
 import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-sync.ts'
+import * as passes from '../../../src/passes.ts'
+import { DESIGNS } from '../../../src/customer/web/pass-types.ts'
 import * as account from '../../../src/customer/account.ts'
 import { closeCash } from '../../../src/closing.ts'
 import * as care from '../../../src/complaints.ts'
@@ -196,6 +198,8 @@ const actions = {
   saveSettings: { roles: ['owner'], fn: parking.saveSettings, checks: ['settings'] },
   addFreeVehicle: { roles: ['owner'], fn: parking.addFreeVehicle, checks: ['text', 'text', 'optionalText'] },
   removeFreeVehicle: { roles: ['owner'], fn: parking.removeFreeVehicle, checks: ['text'] },
+  setPassPrices: { roles: ['owner'], fn: passes.setPassPrices, checks: ['passPrices'] },
+  setBookingSpaces: { roles: ['owner'], fn: passes.setBookingSpaces, checks: ['spaces'] },
   closeCash: { roles: ['owner'], fn: closeCash, checks: ['integer', 'count', 'optionalText'] },
   replyComplaint: { roles: ['owner'], fn: care.replyComplaint, checks: ['text', 'longText', 'optionalBool'] },
   noteComplaint: { roles: ['owner'], fn: care.noteComplaint, checks: ['text', 'longText'] },
@@ -227,6 +231,9 @@ function valid(kind: string, value: unknown, db: parking.DB): boolean {
       return isObject(rate) && isInteger(rate.firstHours) && Number(rate.firstHours) >= 1 && Number(rate.firstHours) <= 24
         && ['firstPaise', 'perHourPaise', 'capPaise'].every(k => isInteger(rate[k]))
     })
+    case 'passPrices': return isObject(value) && Object.entries(value).every(([plan, prices]) => passes.PLANS.some(p => p.id === plan) && isObject(prices)
+      && Object.entries(prices).every(([id, paise]) => db.categories.some(c => c.id === id) && isInteger(paise) && (paise === 0 || Number(paise) >= 100)))
+    case 'spaces': return isObject(value) && Object.entries(value).every(([id, n]) => db.categories.some(c => c.id === id) && isInteger(n) && Number(n) <= 5000)
     case 'settings':
       return isObject(value) && settingsRequired.every(k => k in value) && Object.keys(value).every(k => settingsRequired.includes(k) || settingsOptional.includes(k))
         && ['siteName', 'operator', 'address', 'phone'].every(k => isText(value[k]))
@@ -621,6 +628,11 @@ async function razorpayWebhook(request: Request, raw: string, body: Record<strin
       return reply({ ok: true, status: done ? done.outcome : 'not saved' }, done ? 200 : 500)
     }
   }
+  // Paid on the website for a pass or a booking.
+  if (orderRef && razorpayOrderId.test(orderRef) && pay?.status === 'captured' && razorpayPaymentId.test(payId)) {
+    const [order] = await database<WebOrder[]>('customer_orders?select=*&order_id=eq.' + orderRef).catch(() => [])
+    if (order) return reply({ ok: true, status: 'website order' }, order.amount_paise !== payAmount || await settleOrder(order, payId) ? 200 : 500)
+  }
   if (typeof qrId !== 'string' || !razorpayQrId.test(qrId)) return reply({ ok: true, ignored: true })
   const { db } = await state()
   if (db.tickets.some(t => t.upiCheck?.orderId === qrId)) { await reconcileUpi(qrId); return reply({ ok: true, status: 'reconciled' }) }
@@ -660,10 +672,13 @@ async function withHistory(db: parking.DB, from: string, to: string): Promise<pa
 /** The ticket page: only this ticket, its payments and rate, the customer's own complaints (no internal notes). */
 function customerView(db: parking.DB, ticket: parking.Ticket) {
   const { plate, entryBy, exitBy, cancelledBy, cancelReason, ...safeTicket } = ticket
-  const { offlineSeen: _a, offlineIssues: _b, freeVehicles: _c, cashCloses: _d, reports: _e, complaints: _f, ratings: _g, cseq: _h, ...rest } = db
+  const { offlineSeen: _a, offlineIssues: _b, freeVehicles: _c, cashCloses: _d, reports: _e, complaints: _f, ratings: _g, cseq: _h, passPrices: _i, bookingSpaces: _j, passSeq: _k, ...rest } = db
+  const masked = '••••' + plate.slice(-4), own = passes.forGates(db, ticket.exitAt ?? Date.now())
   return {
     ...rest, razorpayEnabled: Boolean(razorpay), seq: 0, rseq: 0,
-    tickets: [{ ...safeTicket, plate: '••••' + plate.slice(-4) }],
+    tickets: [{ ...safeTicket, plate: masked }],
+    // Only what the bill of this ticket needs, so a vehicle with a pass sees the same amount here as at the gate.
+    passes: own.passes!.filter(p => p.plate === plate).map(p => ({ ...p, plate: masked, id: '', no: '' })), bookings: own.bookings!.filter(b => b.ticketId === ticket.id).map(b => ({ ...b, plate: masked, id: '' })),
     payments: db.payments.filter(payment => payment.ticketId === ticket.id).map(payment => ({ ...payment, by: '' })),
     tariffs: db.tariffs.filter(tariff => tariff.id === ticket.tariffId), audit: [], staff: [],
     complaints: care.customerComplaints(db, ticket) as unknown as care.Complaint[],
@@ -713,6 +728,89 @@ async function customerHistory(db: parking.DB, rows: account.Rows) {
   ])
   return parts.flat().map(r => r.data)
 }
+// ---------- passes and bookings bought on the website (rules in src/passes.ts) ----------
+type WebOrder = { order_id: string; user_id: string | null; kind: 'pass' | 'booking'; details: Record<string, unknown>; amount_paise: number; status: 'open' | 'paid'; payment_id: string | null; created_at: string }
+const website = (db: parking.DB) => ({ ...db.staff.find(s => s.id === 'owner')!, name: 'Customer (website)' })
+/** Change the records; saved only if nobody else changed them meanwhile, otherwise done again on the new copy. */
+async function change<T>(run: (db: parking.DB) => T): Promise<{ db: parking.DB; result: T }> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const { db, version } = await state(), result = run(db)
+    if (await saveState(db, version)) return { db, result }
+  }
+  throw new parking.Refused('Busy. Please try again.')
+}
+/** The money has arrived: give the pass or the booking, once. */
+async function settleOrder(order: WebOrder, paymentId: string) {
+  if (order.status !== 'paid') {
+    const o = { ...order.details, user: order.user_id ?? '', paise: order.amount_paise, orderId: order.order_id, paymentId }
+    await change(db => order.kind === 'pass' ? passes.addPass(db, website(db), o as unknown as Parameters<typeof passes.addPass>[2], Date.now()) : passes.addBooking(db, website(db), o as unknown as Parameters<typeof passes.addBooking>[2], Date.now()))
+    await database('customer_orders?order_id=eq.' + order.order_id, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status: 'paid', payment_id: paymentId }) })
+    console.log('Website order paid: ' + order.kind + ' ' + order.order_id + ' ' + paymentId)
+  }
+  return true
+}
+/** Payments whose browser was closed before it could tell us. Runs with the keep-awake ping, and when the person comes back. */
+async function settleOpenOrders(user?: string) {
+  if (!razorpay) return
+  const since = new Date(Date.now() - 2 * 86400_000).toISOString()
+  const open = await database<WebOrder[]>('customer_orders?select=*&status=eq.open&order=created_at.desc&limit=' + (user ? 5 : 30) + '&created_at=gte.' + since + (user ? '&user_id=eq.' + user : ''))
+  await Promise.all(open.map(async o => { const paid = await paidOrder(razorpay!, o.order_id, o.amount_paise).catch(() => undefined); if (paid) await settleOrder(o, paid.id) }))
+}
+async function customerPlans(user: string, action: string, args: unknown[]) {
+  const now = Date.now(), plans = (db: parking.DB) => ({ plans: account.myPlans(db, user, now) })
+  if (action === 'myPlans') {
+    await settleOpenOrders(user).catch(error => console.error('Website payments not checked: ' + error))
+    return reply({ result: plans((await state()).db) })
+  }
+  if (action === 'myDesign') {
+    const [id, design] = args
+    if (!DESIGNS.some(d => d[0] === design)) return reply({ error: 'Choose a design.' }, 400)
+    const { db } = await change(db => { const p = db.passes?.find(x => x.id === id && x.user === user); if (!p) throw new parking.Refused('Pass not found.'); p.design = design as string })
+    return reply({ result: plans(db) })
+  }
+  if (action === 'myCancel') {
+    const { db, result: b } = await change(db => passes.cancelBooking(db, website(db), user, String(args[0]), now))
+    if (b.paise && b.paymentId) {
+      try { if (!razorpay) throw new Error('no key'); await refundRazorpayPayment(razorpay, b.paymentId, b.paise, 'Parking booking cancelled') }
+      catch (error) {
+        console.error('Booking refund failed: ' + b.paymentId + ' ' + error)
+        await change(db => { db.offlineIssues = [...(db.offlineIssues ?? []), { at: now, opId: 'booking-' + b.id, ticketId: b.id, device: 'Razorpay', text: `${parking.prettyPlate(b.plate)}: booking cancelled on the website, but the refund of ${parking.rupees(b.paise)} did not start. Refund Razorpay payment ${b.paymentId} from the Razorpay dashboard.` }].slice(-500) })
+      }
+    }
+    return reply({ result: plans(db) })
+  }
+  if (action === 'myPaid') {
+    const [orderId, paymentId] = args
+    if (!razorpay || typeof orderId !== 'string' || !razorpayOrderId.test(orderId) || !(paymentId == null || (typeof paymentId === 'string' && razorpayPaymentId.test(paymentId)))) return reply({ error: 'Payment not found.' }, 400)
+    const [order] = await database<WebOrder[]>('customer_orders?select=*&order_id=eq.' + orderId + '&user_id=eq.' + user)
+    if (!order) return reply({ error: 'Payment not found.' }, 404)
+    const paid = order.status === 'paid' ? undefined : await paidOrder(razorpay, orderId, order.amount_paise, paymentId as string | undefined)
+    if (order.status !== 'paid' && !paid) return reply({ error: 'Razorpay has not confirmed the payment yet.' }, 409)
+    if (paid) await settleOrder(order, paid.id)
+    const { db } = await state(), found = order.kind === 'pass' ? db.passes?.find(p => p.orderId === orderId) : db.bookings?.find(b => b.orderId === orderId)
+    return reply({ result: { ...plans(db), id: found?.id } })
+  }
+  // myBuy(plate, plan, design, price shown) and myBook(plate, at, hours, price shown)
+  const [plate, second, third, shown] = args
+  if (typeof plate !== 'string' || !/^[A-Z0-9]{4,20}$/.test(plate)) return reply({ error: 'Choose a car.' }, 400)
+  const [car] = await database<CarRow[]>('customer_cars?select=plate,category,state,since&user_id=eq.' + user + '&plate=eq.' + plate)
+  if (!car || car.state === 'not_mine') return reply({ error: 'Add this car first.' }, 409)
+  const { db } = await state(), pass = action === 'myBuy', about = { plate, category: car.category }
+  if (pass ? typeof second !== 'string' || !DESIGNS.some(d => d[0] === third) : !isTime(second) || !isInteger(third)) return reply({ error: 'Check the details and try again.' }, 400)
+  const { paise } = pass ? passes.quotePass(db, user, plate, car.category, second as string, now) : passes.quoteBooking(db, user, plate, car.category, second as number, third as number, now)
+  if (paise !== shown) return reply({ error: `The price is now ${parking.rupees(paise)}. Open this page again to see it.` }, 409)
+  const details = pass ? { ...about, plan: second, design: third } : { ...about, at: second, hours: third }
+  if (paise === 0) {
+    const { db: next, result } = await change(d => { passes.quoteBooking(d, user, plate, car.category, second as number, third as number, now); return passes.addBooking(d, website(d), { ...about, user, at: second as number, hours: third as number, paise: 0, orderId: '', paymentId: '' }, now) })
+    return reply({ result: { ...plans(next), id: result.id } })
+  }
+  if (!razorpay || paise < 100) return reply({ error: 'Online payment is not available now.' }, 503)
+  const order = await createRazorpayOrder(razorpay, paise, 'INR', ((pass ? 'PASS-' : 'BOOK-') + plate + '-' + now.toString(36)).slice(0, 40))
+  if (!razorpayOrderId.test(order.id) || order.amount !== paise) throw new RazorpayServiceError('Razorpay returned an unexpected order.')
+  await database('customer_orders', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ order_id: order.id, user_id: user, kind: pass ? 'pass' : 'booking', details, amount_paise: paise }) })
+  return reply({ result: { order: { id: order.id, amount: paise, key: razorpay.keyId } } })
+}
+
 async function customerAccount(request: Request, action: string, args: unknown[]) {
   const bearer = request.headers.get('Authorization') ?? ''
   const signedIn = bearer.startsWith('Bearer ') ? await authRequest('user', {}, bearer.slice(7)) : undefined
@@ -725,6 +823,7 @@ async function customerAccount(request: Request, action: string, args: unknown[]
     const gone = await authRequest('admin/users/' + person.id, { method: 'DELETE' })
     return gone.ok ? reply({ result: true }) : reply({ error: 'Your account could not be deleted. Try again.' }, 502)
   }
+  if (['myPlans', 'myBuy', 'myBook', 'myPaid', 'myCancel', 'myDesign'].includes(action)) return await customerPlans(person.id, action, args)
   const now = Date.now(), { db } = await state()
   let rows = await customerRows(person.id), extra = {}
   const mine = 'user_id=eq.' + person.id
@@ -785,6 +884,7 @@ const actionLimit: Record<string, keyof typeof LIMITS> = {
   customerRate: 'customerWrite', customerComplaint: 'customerWrite', customerMessage: 'customerWrite', findComplaint: 'customerWrite',
   customer: 'publicRead', verifyReport: 'publicRead', publicInfo: 'publicRead', siteInfo: 'publicRead',
   myAccount: 'publicRead', myScan: 'publicRead', myAnswer: 'publicRead', myAddCar: 'customerWrite', myRemoveCar: 'publicRead', myDelete: 'customerWrite',
+  myPlans: 'publicRead', myBuy: 'customerWrite', myBook: 'customerWrite', myPaid: 'publicRead', myCancel: 'customerWrite', myDesign: 'publicRead',
 }
 
 async function handle(request: Request): Promise<Response> {
@@ -802,6 +902,7 @@ async function handle(request: Request): Promise<Response> {
       await reconcileUpi().catch(error => console.error('UPI reconcile failed: ' + error))
       await cleanOldScans().catch(error => console.error('Scan clean-up failed: ' + error))
       await tidyComplaints().catch(error => console.error('Complaint clean-up failed: ' + error))
+      await settleOpenOrders().catch(error => console.error('Website payments not checked: ' + error))
       return reply({ ok: true })
     }
     // Razorpay webhook: Razorpay tells us the moment a QR is paid, so the gate turns Paid without waiting for a poll.
@@ -885,7 +986,7 @@ async function handle(request: Request): Promise<Response> {
       if (!args.slice(0, 2).every(v => typeof v === 'string' && v.length <= 40) || args.length !== 2) return reply({ error: 'Enter the complaint number and mobile number.' }, 400)
       return reply({ result: care.findComplaint((await state()).db, args[0] as string, args[1] as string) })
     }
-    if (action === 'siteInfo') return reply({ result: account.siteInfo((await state()).db, Date.now()) })
+    if (action === 'siteInfo') return reply({ result: account.siteInfo((await state()).db, Date.now(), Boolean(razorpay)) })
     if (/^my[A-Z]/.test(action)) return await customerAccount(request, action, args)
     if (action === 'publicInfo') {
       const { settings } = (await state()).db

@@ -2,7 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DB } from '../../engine'
 import type { AccountView, SiteInfo } from '../account'
-import type { Api, Provider, Scanned } from './data'
+import type { Api, Bought, Plans, Provider, Scanned } from './data'
 
 const url = String(import.meta.env.VITE_PARKING_API ?? '').replace(/\/$/, ''), key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '')
 const STORE = 'parker-customer-login' // its own name: a gate or Owner sign-in in the same browser is never touched
@@ -21,10 +21,23 @@ async function call<T>(action: string, args: unknown[] = [], mine = false): Prom
 }
 const mine = async (action: string, ...args: unknown[]) => (await call<{ account: AccountView }>(action, args, true)).result.account
 let watch: (() => void) | undefined // starts listening for the person, for a login that stays on the page
-const later = () => Promise.reject(new Error('This is not open yet.'))
+const plans = async (action: string, ...args: unknown[]) => (await call<{ plans: Plans }>(action, args, true)).result.plans
+const wait = (ms: number) => new Promise(f => setTimeout(f, ms))
+/** Ask for the order, open Razorpay's window, then let the server check the money with Razorpay. */
+async function pay(action: string, description: string, ...args: unknown[]): Promise<Bought> {
+  const { payOrder } = await import('../../razorpay-window')
+  const { result } = await call<Partial<Bought> & { order?: { id: string; amount: number; key: string } }>(action, args, true)
+  if (!result.order) return result as Bought // nothing to pay
+  const { id, amount, key } = result.order, email = (await (await auth()).auth.getSession()).data.session?.user.email
+  const paymentId = await payOrder({ id, amount, key, name: 'PARKER', description, email })
+  // Closed without a payment id: a UPI app may still have paid, so look once more before saying no.
+  for (let i = 0; i < (paymentId ? 5 : 1); i++) {
+    try { return (await call<Bought>('myPaid', [id, paymentId ?? null], true)).result } catch { if (i < 4 && paymentId) await wait(2500) }
+  }
+  throw new Error(paymentId ? 'Your payment is being checked. It will show in My parking in a few minutes. Do not pay again.' : 'The payment was not finished. If money left your account, wait 5 minutes and look in My parking before you pay again.')
+}
 
 export const api: Api = {
-  extras: false, plans: [],
   info: async () => (await call<SiteInfo>('siteInfo')).result,
   slip: async token => (await call('customer', [token])).db!,
   rate: async (token, score) => (await call('customerRate', [token, score, null])).db!,
@@ -71,5 +84,9 @@ export const api: Api = {
   removeCar: plate => mine('myRemoveCar', plate),
   removeAccount: async () => { await call('myDelete', [], true); await (await auth()).auth.signOut({ scope: 'local' }) },
 
-  myPlans: () => Promise.resolve({ bookings: [], passes: [] }), book: later, cancel: later, buy: later, design: later,
+  myPlans: () => plans('myPlans'),
+  book: (plate, at, hours, paise) => pay('myBook', 'Parking booking ' + plate, plate, at, hours, paise),
+  buy: (plate, plan, design, paise) => pay('myBuy', 'Parking pass ' + plate, plate, plan, design, paise),
+  cancel: id => plans('myCancel', id),
+  design: (id, design) => plans('myDesign', id, design),
 }

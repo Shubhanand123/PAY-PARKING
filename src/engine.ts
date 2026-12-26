@@ -6,6 +6,7 @@ import { readTicketQuery, receiptNumber, runningNumber, ticketNumber } from './n
 import type { CashClose } from './closing.ts'
 import type { Complaint, Rating } from './complaints.ts'
 import type { IssuedReport } from './reports.ts'
+import { bookingFor, outsidePass, type Booking, type Pass, type PassPrices } from './passes.ts'
 
 export type Role = 'attendant' | 'owner'
 export type Staff = { id: string; name: string; role: Role; gate: string }
@@ -69,7 +70,8 @@ export type Ticket = {
 
 /** A vehicle the owner lets park free (staff, police, ambulance…). Matched by plate at the exit. */
 export type FreeVehicle = { plate: string; reason: string; note?: string; addedAt: number; addedBy: string; active: boolean; removedAt?: number; removedBy?: string }
-export type FreeExit = { reason: string; waivedPaise: number }
+export type FreeExit = { reason: string; waivedPaise: number; pass?: true }  // pass: covered by a pass the customer bought
+export const freeTitle = (f: FreeExit) => f.pass ? 'Pass' : 'Free vehicle'
 
 /** Everything printed on the exit receipt, frozen when the bill is paid, so every reprint and the
  *  Owner dashboard show exactly what the customer was given, even if settings change later. */
@@ -81,7 +83,7 @@ export type Receipt = {
   payments: { method: Payment['method']; kind: Payment['kind']; amountPaise: number; receiptNo: string; phone?: boolean; at?: number }[]
   free?: FreeExit
 }
-export type AuditKind = 'entry' | 'print' | 'reprint' | 'receipt_print' | 'receipt_reprint' | 'free_vehicle' | 'lookup_plate' | 'lookup_qr' | 'plate_fix' | 'payment' | 'exit' | 'cancel' | 'tariff' | 'settings' | 'duplicate_blocked' | 'login' | 'cash_close' | 'complaint' | 'feedback' | 'report'
+export type AuditKind = 'entry' | 'print' | 'reprint' | 'receipt_print' | 'receipt_reprint' | 'free_vehicle' | 'lookup_plate' | 'lookup_qr' | 'plate_fix' | 'payment' | 'exit' | 'cancel' | 'tariff' | 'settings' | 'duplicate_blocked' | 'login' | 'cash_close' | 'complaint' | 'feedback' | 'report' | 'pass' | 'booking'
 export type Audit = { id: string; at: number; by: string; kind: AuditKind; ticketId?: string; text: string; amountPaise?: number }
 
 export type DB = {
@@ -105,6 +107,10 @@ export type DB = {
   complaints?: Complaint[] // customer complaints (src/complaints.ts). Owner only: never sent to the gates.
   cseq?: number            // last complaint running number
   ratings?: Rating[]       // smiley ratings from the customer page, one per ticket
+  passPrices?: PassPrices  // passes and bookings: src/passes.ts
+  passes?: Pass[]; passSeq?: number
+  bookingSpaces?: Record<string, number>
+  bookings?: Booking[]
   reports?: IssuedReport[] // reports printed with a check code (src/reports.ts), for the public verify page
 }
 
@@ -237,23 +243,32 @@ export function billFor(db: DB, t: Ticket, at: number): Bill {
   // An open online payment holds its amount only while it can still be paid. A QR made hours ago (the exit bill was opened,
   // then the vehicle stayed) must not freeze the price: the stay is billed for the real time again.
   const heldAt = t.onlineCheckout && at < t.onlineCheckout.billedAt + GATE_QR_MS ? t.onlineCheckout.billedAt : undefined
-  const minutes = Math.floor(((t.billedAt ?? heldAt ?? t.exitAt ?? billAt) - t.entryAt) / MIN)
+  const end = t.billedAt ?? heldAt ?? t.exitAt ?? billAt
+  const minutes = Math.floor((end - t.entryAt) / MIN)
   const c = charge(minutes, rate, tv.graceMin)
   const prepaid = db.payments.filter(p => p.ticketId === t.id && p.kind === 'prepaid').reduce((s, p) => s + p.amountPaise, 0)
   const paidExit = db.payments.filter(p => p.ticketId === t.id && p.kind === 'exit').reduce((s, p) => s + p.amountPaise, 0)
   // Pay at entry: the customer always pays at least the block they chose, even if they leave early.
   const lines = [...c.lines]
+  const ahead = db.bookings?.some(b => b.ticketId === t.id) ? 'Paid in booking' : 'Paid at entry'
   // Designated free vehicles: frozen on the ticket once billed, otherwise looked up by plate now.
   const freeVehicle = t.free ? undefined : freeVehicleFor(db, t.plate)
-  const free = t.free ?? (freeVehicle && c.total > 0 ? { reason: freeVehicle.reason, waivedPaise: Math.max(0, c.total - prepaid) } : undefined)
+  let free = t.free ?? (freeVehicle && c.total > 0 ? { reason: freeVehicle.reason, waivedPaise: Math.max(0, c.total - prepaid) } : undefined)
+  // A pass: the time it covers costs nothing. Fully covered is a free exit; otherwise only the time outside it is charged.
+  const cover = !free && c.total > 0 ? outsidePass(db, t, t.entryAt, end) : undefined
+  if (cover) {
+    const left = charge(cover.minutes, rate, tv.graceMin).total, waived = Math.max(0, c.total - left)
+    if (left === 0 && !prepaid && !paidExit) free = { reason: cover.pass.name, waivedPaise: waived, pass: true }
+    else if (waived) { lines.push({ label: `Pass · ${cover.pass.name}`, paise: -waived }); c.total -= waived }
+  }
   if (free) {
-    lines.push({ label: `Free vehicle · ${free.reason}`, paise: -free.waivedPaise })
-    if (prepaid) lines.push({ label: 'Paid at entry', paise: -prepaid })
+    lines.push({ label: `${freeTitle(free)} · ${free.reason}`, paise: -free.waivedPaise })
+    if (prepaid) lines.push({ label: ahead, paise: -prepaid })
     return { minutes, chargedHours: c.hours, lines, totalPaise: prepaid, prepaidPaise: prepaid, duePaise: 0, inGrace: c.inGrace, free }
   }
   const total = Math.max(c.total, prepaid)
   if (prepaid && c.total < prepaid) lines.push({ label: 'Minimum: prepaid block', paise: prepaid - c.total })
-  if (prepaid) lines.push({ label: 'Paid at entry', paise: -prepaid })
+  if (prepaid) lines.push({ label: ahead, paise: -prepaid })
   return { minutes, chargedHours: c.hours, lines, totalPaise: total, prepaidPaise: prepaid, duePaise: Math.max(0, total - prepaid - paidExit), inGrace: c.inGrace }
 }
 
@@ -423,6 +438,15 @@ export const createEntry = (db: DB, s: Staff, plate: string, category: string, p
     addPayment(db, t, amt, s.id, now, 'prepaid').by = s.name
     log(db, s, 'payment', `Cash ${rupees(amt)} at entry for ${prepaidHours}h`, t.id, amt)
   }
+  // Booked and paid on the website: that money now belongs to this ticket.
+  const booking = bookingFor(db, t.plate, now, category)
+  if (booking) {
+    booking.status = 'used'; booking.ticketId = t.id
+    const paid = booking.paymentId && db.payments.find(p => p.providerPaymentId === booking.paymentId) // an earlier ticket of this booking was cancelled
+    if (paid) paid.ticketId = t.id
+    else if (booking.paise) { const p = addPayment(db, t, booking.paise, s.id, now, 'prepaid', 'razorpay'); p.by = 'Customer (website)'; if (booking.paymentId) p.providerPaymentId = booking.paymentId }
+    log(db, s, 'booking', `Came with a booking of ${booking.hours} h${booking.paise ? ` · ${rupees(booking.paise)} paid online` : ''}`, t.id)
+  }
   return { ticket: t, duplicate: false }
 }
 
@@ -475,7 +499,7 @@ export const takeCash = (db: DB, s: Staff, id: string, rev: number, expectedPais
   if (b.free) t.free = b.free
   t.receipt = makeReceipt(db, t, s.name)
   const online = paidOnPhone(db, t)
-  log(db, s, 'payment', b.free ? `Free vehicle (${b.free.reason}) · ${rupees(b.free.waivedPaise)} waived` : b.duePaise ? `Cash ${rupees(b.duePaise)} received${online ? ' (extra time after paying on phone)' : ''}` : online ? `Paid on phone · nothing more due` : 'Nothing due', id, b.duePaise)
+  log(db, s, 'payment', b.free ? `${freeTitle(b.free)} (${b.free.reason}) · ${rupees(b.free.waivedPaise)} waived` : b.duePaise ? `Cash ${rupees(b.duePaise)} received${online ? ' (extra time after paying on phone)' : ''}` : online ? `Paid on phone · nothing more due` : 'Nothing due', id, b.duePaise)
   return t
 }
 
@@ -583,6 +607,8 @@ export const cancelTicket = (db: DB, s: Staff, id: string, reason: string) => {
   if (t.status === 'exited' || t.status === 'cancelled') throw new Refused(`Ticket is already ${t.status}.`)
   if (t.onlineCheckout) throw new Refused('This ticket has an online order. Reconcile it before cancelling.')
   if (db.settings.cancelNeedsReason && !reason.trim()) throw new Refused('A reason is required (Owner setting).')
+  const booking = db.bookings?.find(b => b.ticketId === t.id)
+  if (booking) { booking.status = 'booked'; delete booking.ticketId } // typed wrongly: the booking can be used again
   t.status = 'cancelled'; t.cancelledAt = Date.now(); t.cancelledBy = s.name; t.cancelReason = reason; t.rev++
   log(db, s, 'cancel', `Cancelled${reason ? `: ${reason}` : ' (no reason)'}`, id)
 }
