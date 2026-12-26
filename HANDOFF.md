@@ -15,6 +15,7 @@ Work branch: `claude/receipts`. Live site = branch `codex/pay-parking-live` (Clo
 - **Booking and passes are sample only** (`extras: false` in `live.ts` hides them). Still needed: server storage, payment, and the check on the POS/ANPR. Prices are samples.
 - Pass: `pass3d.ts` (three.js, loaded only when a pass shows). Owner's choice: 8 designs, `tyre` is the main one, turned by hand, design changed with a separate button. Vehicle models: `mockups/render/glb.py` then `pack.py`.
 - A typed number never opens receipts; following a car needs a slip at most 7 days old (`CLAIM_DAYS`). Someone holding another person's fresh slip could still add that car.
+- PR 6 also contains `fix/security-phase-1` (owner asked for the leftover changes, 27 Dec 2026): gates see recent tickets only, scan pictures only from approved POS machines, request limits, and only our own web addresses may call the server (`allowedOrigin`: add any new address there).
 - Go live: migration `202612270001_customer_accounts.sql` → Edge Function → Google/Apple in Supabase with `https://parkerparking.com/**` and `https://www.parkerparking.com/**` in Redirect URLs → publish `dist-site` on `parkerparking.com` (www redirects there). The slip QR address (`ticketUrl`) also has to move to that domain.
 
 ## Built, not live (test only)
