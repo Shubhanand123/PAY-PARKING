@@ -84,7 +84,7 @@ export type SiteInfo = {
 }
 export function siteInfo(db: DB, now: number): SiteInfo {
   const { siteName, address, operator, gstin } = db.settings
-  const phone = /[1-9]/.test(db.settings.phone.replace(/\D/g, '').replace(/^91/, '')) ? db.settings.phone : '' // the sample number is all zeros
+  const phone = '' // owner, 27 Dec 2026: no gate number on the website yet. When there is one, return db.settings.phone here.
   const tariff = [...db.tariffs].filter(t => t.createdAt <= now).sort((a, b) => b.version - a.version)[0] ?? db.tariffs[0]
   return { siteName, address, phone, operator, gstin: gstin ?? '', graceMin: tariff.graceMin,
     rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })) }

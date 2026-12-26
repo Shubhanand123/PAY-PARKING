@@ -4,7 +4,7 @@
 --    'mine' (a slip of this vehicle was scanned and the person said yes), 'not_mine' (the person said no: do not ask again).
 --  * since: for 'mine', visits from this moment on belong to the account.
 -- Deleting the sign-in deletes both.
--- NOT applied to the live project yet: apply after the owner says "go live".
+-- Applied to the live project (Mumbai) on 27 Dec 2026.
 create table if not exists public.customer_cars (
   user_id uuid not null references auth.users (id) on delete cascade,
   plate text not null check (plate ~ '^[A-Z0-9]{4,20}$'),
