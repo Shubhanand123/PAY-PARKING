@@ -5,9 +5,10 @@ import { billFor, fmtDate, fmtTime, prettyPlate, rupees, type DB, type Ticket } 
 import { Customer } from '../Gate'
 import { Ico, useNow } from '../ui'
 import { answerCar, type Garage } from './garage'
+import { Book, BuyPass, PassCard, type Plans } from './next'
 import './customer.css'
 
-export type Screen = { at: 'home' } | { at: 'scan' } | { at: 'account' } | { at: 'receipt'; token: string; ask?: boolean }
+export type Screen = { at: 'home' | 'scan' | 'account' | 'book' | 'pass' | 'receipts' } | { at: 'receipt'; token: string; ask?: boolean }
 
 function GoogleButton({ onClick, label = 'Login with Google' }: { onClick: () => void; label?: string }) {
   return <button className="ca-google" onClick={onClick}>
@@ -20,15 +21,15 @@ export function SiteHome({ onGoogle, onScan }: { onGoogle: () => void; onScan: (
   return <div className="ca">
     <section className="ca-in">
       <img className="ca-logo" src="parker-logo.png" alt="PARKER" />
-      <div className="ca-hello"><h1>Your parking receipt, on your phone</h1><p>Scan the slip from the gate. See your bill and keep every receipt.</p></div>
-      <button className="ca-main light" onClick={onScan}><Ico n="qr" size={26} />Scan slip</button>
-      <GoogleButton onClick={onGoogle} />
+      <h1>Your parking receipt, on your phone</h1>
+      <div className="ca-sample" aria-label="Sample receipt"><span className="ca-plate">GA 07 AB 1234</span><b className="num">₹30</b><small>Parked since 5:03 pm</small><small>To pay now</small></div>
     </section>
     <main className="ca-body">
+      <button className="ca-main" onClick={onScan}><Ico n="qr" size={26} />Scan slip</button>
+      <GoogleButton onClick={onGoogle} />
       <section className="ca-how"><h2>How it works</h2>
-        <h3>Take your slip at the gate</h3><p>It has a QR code for your car.</p>
-        <h3>Scan it to see your bill</h3><p>You see the time and the amount. No login needed.</p>
-        <h3>Login to keep your receipts</h3><p>Tell us which car is yours. Its next receipts save by themselves.</p>
+        {[['print', 'Take your slip at the gate', 'It has a QR code for your car.'], ['qr', 'Scan it to see your bill', 'You see the time and the amount. No login needed.'], ['check', 'Login to keep your receipts', 'Tell us which car is yours. Its next receipts save by themselves.']]
+          .map(([icon, h, p]) => <div key={h}><Ico n={icon} size={28} /><span><h3>{h}</h3><p>{p}</p></span></div>)}
       </section>
       <p className="ca-fine">When you login we only take your name and email.</p>
     </main>
@@ -43,13 +44,16 @@ export function LoginBar({ onGoogle }: { onGoogle: () => void }) {
   </aside>
 }
 
-export function CustomerApp({ db, garage, setGarage, screen, go, scanner, onSignOut }: {
+const TABS = [['home', 'Home', 'p'], ['book', 'Book', 'clock'], ['pass', 'Pass', 'key'], ['receipts', 'Receipts', 'list']] as const
+
+export function CustomerApp({ db, garage, setGarage, screen, go, scanner, onSignOut, plans, setPlans }: {
   db: DB; garage: Garage; setGarage: (g: Garage) => void; screen: Screen; go: (s: Screen) => void; scanner: ReactNode; onSignOut: () => void
+  plans: Plans; setPlans: (p: Plans) => void
 }) {
   const now = useNow(30000)
   const saved = garage.tokens.map(token => db.tickets.find(t => t.token === token)).filter(t => t !== undefined)
   const active = saved.filter(t => t.status === 'inside' || t.status === 'paid')
-  const past = saved.filter(t => t.status === 'exited' || t.status === 'cancelled')
+  const plate = garage.cars.find(c => c.mine)?.plate
 
   if (screen.at === 'scan') return <div className="ca ca-scan"><Bar title="Scan your slip" back={() => go({ at: 'home' })} />{scanner}</div>
 
@@ -62,29 +66,41 @@ export function CustomerApp({ db, garage, setGarage, screen, go, scanner, onSign
   }
 
   if (screen.at === 'account') return <div className="ca"><Bar title="Account" back={() => go({ at: 'home' })} />
-    <main className="ca-body"><p className="ca-name">{garage.name}</p>
-      <button className="ca-row" onClick={onSignOut}>Sign out</button>
+    <main className="ca-body"><h1 className="ca-h">{garage.name}</h1>
+      <button className="ca-second" onClick={onSignOut}>Sign out</button>
       <p className="ca-fine left">Deleting your account also removes your saved cars and receipts from this website.</p>
-      <button className="ca-row bad" onClick={onSignOut}>Delete my account</button>
+      <button className="ca-second bad" onClick={onSignOut}>Delete my account</button>
     </main></div>
 
+  const noCar = <main className="ca-body"><h1 className="ca-h">Add your car first</h1><p className="ca-lead">Scan a slip and tell us the car is yours.</p>
+    <button className="ca-main" onClick={() => go({ at: 'scan' })}><Ico n="qr" size={26} />Scan slip</button></main>
+
   return <div className="ca">
-    <header className="ca-top"><img className="ca-logo" src="parker-logo.png" alt="PARKER" /><button onClick={() => go({ at: 'account' })}>Account</button></header>
-    <section className="ca-hero">
-      {active.length ? active.map(t => <Active key={t.token} db={db} t={t} now={now} open={() => go({ at: 'receipt', token: t.token })} />)
-        : <div className="ca-none"><h1>No car parked</h1><p>Scan the slip you got at the gate.</p></div>}
-    </section>
-    <main className="ca-body">
-      <button className="ca-main" onClick={() => go({ at: 'scan' })}><Ico n="qr" size={26} />Scan slip</button>
-      {garage.cars.length > 0 && <section><h2>My cars</h2>
-        {garage.cars.map(c => <label key={c.plate} className="ca-car">
-          <span><b>{prettyPlate(c.plate)}</b><small>{c.mine ? 'Receipts save by themselves' : 'Not saving new receipts'}</small></span>
-          <input type="checkbox" role="switch" checked={c.mine} onChange={e => setGarage(answerCar(garage, c.plate, e.target.checked, Date.now()))} />
-        </label>)}</section>}
-      {past.length > 0 && <section><h2>Old receipts</h2>
-        {past.map(t => <button key={t.token} className="ca-old" onClick={() => go({ at: 'receipt', token: t.token })}>
-          <span><b>{prettyPlate(t.plate)}</b><small>{fmtDate(t.entryAt)}, {fmtTime(t.entryAt)}</small></span><b className="num">{rupees(t.totalPaise ?? 0)}</b></button>)}</section>}
-    </main>
+    <header className="ca-top"><img className="ca-logo" src="parker-logo.png" alt="PARKER" /><button onClick={() => go({ at: 'account' })} aria-label="Account">{garage.name[0]}</button></header>
+    {screen.at === 'book' ? plate ? <Book db={db} plate={plate} plans={plans} setPlans={setPlans} /> : noCar
+      : screen.at === 'pass' ? plate ? <BuyPass plate={plate} plans={plans} setPlans={setPlans} /> : noCar
+        : screen.at === 'receipts' ? <main className="ca-body"><h1 className="ca-h">Your receipts</h1>
+          {saved.length ? <section>{[...saved].sort((a, b) => b.entryAt - a.entryAt).map(t => <button key={t.token} className="ca-old" onClick={() => go({ at: 'receipt', token: t.token })}>
+            <span><b>{prettyPlate(t.plate)}</b><small>{fmtDate(t.entryAt)}, {fmtTime(t.entryAt)}</small></span>
+            <b className="num">{t.status === 'inside' ? 'Parked now' : rupees(t.totalPaise ?? 0)}</b></button>)}</section> : <p className="ca-lead">Scan a slip and its receipt stays here.</p>}</main>
+          : <>
+            <section className="ca-hero">
+              {active.length ? <Active db={db} t={active[0]} now={now} open={() => go({ at: 'receipt', token: active[0].token })} />
+                : <div className="ca-active"><h1 className="ca-amt">No car parked</h1><span>Scan the slip you got at the gate.</span></div>}
+            </section>
+            <main className="ca-body">
+              <button className="ca-main" onClick={() => go({ at: 'scan' })}><Ico n="qr" size={26} />Scan slip</button>
+              {active.slice(1).map(t => <button key={t.token} className="ca-old" onClick={() => go({ at: 'receipt', token: t.token })}>
+                <span><b>{prettyPlate(t.plate)}</b><small>Parked since {fmtTime(t.entryAt)}</small></span><b className="num">{rupees(billFor(db, t, now).duePaise)}</b></button>)}
+              {plans.pass && <PassCard pass={plans.pass} />}
+              {plans.booking && <button className="ca-old" onClick={() => go({ at: 'book' })}><span><b>Space booked</b><small>{plans.booking.day}, {plans.booking.time}</small></span><b>View</b></button>}
+              {garage.cars.length > 0 && <section><h2>My cars</h2>
+                {garage.cars.map(c => <label key={c.plate} className="ca-car">
+                  <span><b>{prettyPlate(c.plate)}</b><small>{c.mine ? 'Receipts save by themselves' : 'Not saving new receipts'}</small></span>
+                  <input type="checkbox" role="switch" checked={c.mine} onChange={e => setGarage(answerCar(garage, c.plate, e.target.checked, Date.now()))} />
+                </label>)}</section>}
+            </main></>}
+    <nav className="ca-nav" aria-label="Main">{TABS.map(([at, text, icon]) => <button key={at} aria-current={screen.at === at ? 'page' : undefined} onClick={() => go({ at })}><Ico n={icon} size={24} />{text}</button>)}</nav>
   </div>
 }
 
