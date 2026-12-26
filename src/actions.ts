@@ -1,4 +1,5 @@
 import * as engine from './engine'
+import * as passes from './passes'
 import { apiEnabled, callParking, currentSnapshot, isOfflineError, nextOfflineTicketId, queueOffline } from './parking-api'
 import { applyOp, type OfflineOp } from './offline-sync'
 
@@ -63,3 +64,6 @@ export const publishTariff = action('publishTariff', engine.publishTariff)
 export const saveSettings = action('saveSettings', engine.saveSettings)
 export const addFreeVehicle = action('addFreeVehicle', engine.addFreeVehicle)
 export const removeFreeVehicle = action('removeFreeVehicle', engine.removeFreeVehicle)
+
+export const setPassPrices = action('setPassPrices', passes.setPassPrices)
+export const setBookingSpaces = action('setBookingSpaces', passes.setBookingSpaces)

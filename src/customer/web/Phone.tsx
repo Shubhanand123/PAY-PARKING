@@ -1,14 +1,15 @@
 // Phone: like an app. Blue picture on top, a white sheet over it, and the scan button always under the thumb.
 import { useState } from 'react'
-import { img, B, firstName, Who, clock, cost, day, hrs, Ico, Logo, long, look, passOf, plate, rs, Side, stepOf, STEPS, useNow, useSite, weekday, type Act } from './parts'
+import { img, B, firstName, fromPrice, useOpen, Who, clock, cost, day, hrs, Ico, Logo, long, look, passOf, plate, rs, Side, stepOf, STEPS, useNow, useSite, weekday, type Act } from './parts'
 import { COMPLAINT_TYPES } from '../../complaints'
 import { PassPic } from './PassView'
 import { About, Care, Foot, NoRates } from './Floor'
 
 function Tiles() {
-  const { api, act } = useSite()
+  const { info, act } = useSite(), o = useOpen(), cheap = info?.passes?.[0]
   const all: [Act, React.ReactNode, string, string][] = [
-    ...(api.extras ? [['book', <img src={img('q_book.webp')} width="720" height="448" alt="" />, 'Book a space', 'Kept for you'], ['pass', <img className="slab" src={img('q_pass.webp')} width="480" height="480" alt="" />, 'Get a pass', `From ${rs(api.plans[0].paise)} a week`]] as [Act, React.ReactNode, string, string][] : []),
+    ...(o.book ? [['book', <img src={img('q_book.webp')} width="720" height="448" alt="" />, 'Book a space', 'Kept for you']] as [Act, React.ReactNode, string, string][] : []),
+    ...(o.pass && cheap ? [['pass', <img className="slab" src={img('q_pass.webp')} width="480" height="480" alt="" />, 'Get a pass', `${cheap.name} from ${rs(fromPrice(cheap))}`]] as [Act, React.ReactNode, string, string][] : []),
     ['add', <Side c="car" />, 'Add your car', 'No slip needed'], ['complain', <img src={img('q_msg.webp')} width="720" height="448" alt="" />, 'Complaint', 'Tell us, get a reply']]
   return <div className="cells">{all.map(([a, pic, t, d]) => <button key={a} onClick={() => act(a)}>{pic}<b>{t}</b><span>{d}</span></button>)}</div>
 }

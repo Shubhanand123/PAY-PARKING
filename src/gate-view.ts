@@ -1,4 +1,5 @@
 import type { DB, Ticket } from './engine'
+import { forGates } from './passes.ts'
 
 /** How far back a gate sees finished tickets: covers "today" in India plus the hours around midnight. */
 export const GATE_WINDOW_MS = 36 * 3600_000
@@ -14,9 +15,10 @@ export function gateView(db: DB, now: number): DB {
     || [t.entryAt, t.exitAt, t.cancelledAt, t.billedAt].some(at => typeof at === 'number' && at >= since)
   const tickets = db.tickets.filter(recent)
   const kept = new Set(tickets.map(t => t.id))
-  const { offlineIssues: _issues, ...rest } = db
+  const { offlineIssues: _issues, passPrices: _p, bookingSpaces: _s, passSeq: _n, ...rest } = db
   return {
     ...rest,
+    ...forGates(db, now),
     tickets,
     payments: db.payments.filter(p => kept.has(p.ticketId) || p.at >= since),
     audit: [],

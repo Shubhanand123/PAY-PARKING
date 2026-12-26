@@ -88,7 +88,7 @@ export function Customers({ db, me, toast }: { db: DB; me: Staff; toast: Toast }
             <div className="visit-list">{sel.tickets.map(t => (
               <button key={t.id} className={'listrow' + (ticketId === t.id ? ' on' : '')} onClick={() => setTicketId(t.id)}>
                 <b>{t.id}</b><span>{fmtDT(t.entryAt)}{t.exitAt ? ` · ${dur(t.exitAt - t.entryAt)}` : ''}</span>
-                <span className="num">{t.free ? 'Free' : t.totalPaise != null ? rupees(t.totalPaise) : '–'}</span><StatusPill t={t} />
+                <span className="num">{t.free ? t.free.pass ? 'Pass' : 'Free' : t.totalPaise != null ? rupees(t.totalPaise) : '–'}</span><StatusPill t={t} />
               </button>))}</div>
           </div>
           {ticket && <TicketPaper db={db} t={ticket} me={me} toast={toast} />}
@@ -112,7 +112,7 @@ export function FreeVehicles({ db, me, toast }: { db: DB; me: Staff; toast: Toas
   const active = list.filter(v => v.active)
   const removed = list.filter(v => !v.active).sort((a, b) => (b.removedAt ?? 0) - (a.removedAt ?? 0))
   const since = days === 1 ? new Date(istDay(Date.now()) + 'T00:00:00+05:30').getTime() : Date.now() - days * DAY
-  const exits = db.tickets.filter(t => t.free && (t.billedAt ?? 0) >= since).sort((a, b) => (b.billedAt ?? 0) - (a.billedAt ?? 0))
+  const exits = db.tickets.filter(t => t.free && !t.free.pass && (t.billedAt ?? 0) >= since).sort((a, b) => (b.billedAt ?? 0) - (a.billedAt ?? 0))
   const waived = exits.reduce((sum, t) => sum + (t.free?.waivedPaise ?? 0), 0)
   const ticket = ticketId ? db.tickets.find(t => t.id === ticketId) : undefined
   const valid = isSupportedPlateFormat(plate)

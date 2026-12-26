@@ -6,7 +6,7 @@ import { Complain, Complaints, Sent } from './Care'
 import { DesignPicker, PassPic, PassStage } from './PassView'
 import { FIRST_DESIGN } from './pass-types'
 import { Scanner } from './Scanner'
-import { Apple, B, clock, cost, day, daysLeft, Err, Google, hrs, Ico, look, passOf, plate, rs, useSite, useTry, weekday, type Sheet, type Then } from './parts'
+import { Apple, B, useOpen, clock, cost, day, daysLeft, Err, Google, hrs, Ico, look, passOf, plate, rs, useSite, useTry, weekday, type Sheet, type Then } from './parts'
 import type { Provider } from './data'
 
 function Login({ why }: { why?: string }) {
@@ -37,32 +37,38 @@ function Add({ then }: { then?: Then }) {
       <label>Type<select name="type" defaultValue="car">{info?.rates.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label><Err>{error}</Err><button className="b main" disabled={busy}>Add this car</button>
       <p className="fine">Receipts open only after you scan a slip of this car, so nobody else can see them.</p></form></>
 }
-const Added = ({ p }: { p: string }) => { const { api } = useSite(); return <><h2>{plate(p)} is added</h2>{api.extras ? <><p>What do you want to do now?</p><B a="book" ic="cal">Book a space</B><B a="pass" cls="line" ic="key">Get a pass</B></> : <p>Scan a slip of this car and its receipts stay here.</p>}<B a="my" cls={api.extras ? 'line' : 'main'} ic="user">Open My parking</B></> }
+const Added = ({ p }: { p: string }) => { const o = useOpen(), any = o.book || o.pass; return <><h2>{plate(p)} is added</h2><p>{any ? 'What do you want to do now?' : 'Scan a slip of this car and its receipts stay here.'}</p>{o.book && <B a="book" ic="cal">Book a space</B>}{o.pass && <B a="pass" cls={o.book ? 'line' : 'main'} ic="key">Get a pass</B>}<B a="my" cls={any ? 'line' : 'main'} ic="user">Open My parking</B></> }
 
 const HOURS = [2, 4, 6, 8, 12, 24]
 function Book() {
   const { api, info, account, plans, setPlans, open } = useSite(), { error, busy, run } = useTry()
   const zero = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) + 'T00:00:00+05:30'), times = (d: number) => Array.from({ length: 17 }, (_, i) => zero + d * 864e5 + (6 + i) * 36e5).filter(t => t > Date.now())
-  const days = [0, 1, 2, 3, 4, 5, 6].filter(d => times(d).length), [d, setD] = useState(1), [at, setAt] = useState(zero + 864e5 + 10 * 36e5), [h, setH] = useState(4), [car, setCar] = useState(account.cars[0]?.plate)
-  const c = account.cars.find(x => x.plate === car), rate = info?.rates.find(r => r.id === c?.category), free = c && passOf(plans, c.plate)
-  return <><h2>Book a space</h2><form onSubmit={e => { e.preventDefault(); void run(async () => { const p = await api.book(car, at, h); setPlans(p); open({ k: 'booked', booking: p.bookings.find(b => b.plate === car && b.at === at)! }) }) }}>
-    <label>Car<select value={car} onChange={e => setCar(e.target.value)}>{account.cars.map(x => <option key={x.plate} value={x.plate}>{plate(x.plate)}</option>)}</select></label>
+  const days = [0, 1, 2, 3, 4, 5, 6].filter(d => times(d).length), [d, setD] = useState(1), [at, setAt] = useState(zero + 864e5 + 10 * 36e5), [h, setH] = useState(4), cars = account.cars.filter(c => info?.booking?.includes(c.category)), [car, setCar] = useState(cars[0]?.plate)
+  const c = account.cars.find(x => x.plate === car), rate = info?.rates.find(r => r.id === c?.category), p = c && plans.passes.find(x => x.plate === c.plate && x.from <= at && x.till >= at + h * 36e5 - 1), free = Boolean(p), price = free ? 0 : rate && cost(h, rate)
+  if (!cars.length) return <><h2>Book a space</h2><p>{account.cars.length ? 'Booking is not open for your vehicle type yet.' : 'Add your car first.'}</p><B go={() => open({ k: 'add', then: 'book' })} ic="car">Add {account.cars.length ? 'another' : 'your'} car</B></>
+  return <><h2>Book a space</h2><form onSubmit={e => { e.preventDefault(); if (price === undefined) return; void run(async () => { const r = await api.book(car, at, h, price); setPlans(r.plans); open({ k: 'booked', booking: r.plans.bookings.find(b => b.id === r.id)! }) }) }}>
+    <label>Car<select value={car} onChange={e => setCar(e.target.value)}>{cars.map(x => <option key={x.plate} value={x.plate}>{plate(x.plate)}</option>)}</select></label>
     <div className="g"><label>Day<select value={d} onChange={e => { const n = +e.target.value, all = times(n); setD(n); setAt(all.find(t => (t - zero) % 864e5 === (at - zero) % 864e5) ?? all[0]) }}>{days.map(n => <option key={n} value={n}>{weekday(zero + n * 864e5)}, {day(zero + n * 864e5)}</option>)}</select></label>
       <label>Come at<select value={at} onChange={e => setAt(+e.target.value)}>{times(d).map(t => <option key={t} value={t}>{clock(t)}</option>)}</select></label></div>
     <label>Stay<select value={h} onChange={e => setH(+e.target.value)}>{HOURS.map(n => <option key={n} value={n}>{hrs(n)}</option>)}</select></label>
     <p className="tot"><span>To pay</span><b>{free ? 'Covered by pass' : rate ? rs(cost(h, rate)) : ''}</b></p><Err>{error}</Err><button className="b main" disabled={busy || !c}>{free ? 'Book' : 'Pay and book'}</button>
-    <p className="fine">Stay longer and you pay only the extra hours at the exit gate.</p></form><button className="lnk" onClick={() => open({ k: 'add', then: 'book' })}>Book for another car</button></>
+    <p className="fine">You can come up to 1 hour early. Your hours count from the moment you come in. Stay longer and you pay only the extra time at the exit gate. Cancel before the start time and the full amount goes back to you. If you do not come, it is not returned.</p></form><button className="lnk" onClick={() => open({ k: 'add', then: 'book' })}>Book for another car</button></>
 }
 function Buy() {
-  const { api, account, plans, setPlans, open } = useSite(), { error, busy, run } = useTry(), cars = account.cars.filter(c => !passOf(plans, c.plate)), [car, setCar] = useState(cars[0]?.plate), [plan, setPlan] = useState(api.plans[1]?.id)
-  const [design, setDesign] = useState(FIRST_DESIGN), [pick, setPick] = useState(false), p = api.plans.find(x => x.id === plan), c = cars.find(x => x.plate === car)
-  if (!c || !p) return <><h2>Get a pass</h2><p>All your cars already have a pass.</p><B go={() => open({ k: 'add', then: 'pass' })} ic="car">Add another car</B></>
-  const of = { plate: plate(c.plate), category: c.category, name: p.name, till: Date.now() + p.days * 864e5, no: 'SKC-P', daysLeft: p.days }
-  return <><h2>Get a pass</h2><form onSubmit={e => { e.preventDefault(); void run(async () => { const next = await api.buy(car, plan, design); setPlans(next); open({ k: 'passcard', id: next.passes.at(-1)!.id, fresh: true }) }) }}>
-    <label>Car<select value={car} onChange={e => setCar(e.target.value)}>{cars.map(x => <option key={x.plate} value={x.plate}>{plate(x.plate)}</option>)}</select></label>
-    <fieldset><legend>Pass</legend>{api.plans.map(x => <label className="rad" key={x.id}><input type="radio" name="p" checked={x.id === plan} onChange={() => setPlan(x.id)} /><span>{x.name}</span><b>{rs(x.paise)}</b></label>)}</fieldset>
+  const { api, info, account, plans, setPlans, open } = useSite(), { error, busy, run } = useTry()
+  const sold = (cat: string) => (info?.passes ?? []).filter(p => p.prices[cat]).map(p => ({ ...p, paise: p.prices[cat] }))
+  // A car with a pass can renew it: the new one starts when the old one ends. One renewal at a time.
+  const cars = account.cars.filter(c => sold(c.category).length && plans.passes.filter(p => p.plate === c.plate).length < 2)
+  const [car, setCar] = useState((cars.find(c => !passOf(plans, c.plate)) ?? cars[0])?.plate), [plan, setPlan] = useState('m'), [design, setDesign] = useState(FIRST_DESIGN), [pick, setPick] = useState(false)
+  const c = cars.find(x => x.plate === car), list = c ? sold(c.category) : [], p = list.find(x => x.id === plan) ?? list[0], old = c && passOf(plans, c.plate), kind = info?.rates.find(r => r.id === c?.category)?.name
+  if (!c || !p) return <><h2>Get a pass</h2><p>{account.cars.length ? 'There is no pass to buy for your vehicles now.' : 'Add your car first.'}</p><B go={() => open({ k: 'add', then: 'pass' })} ic="car">Add {account.cars.length ? 'another' : 'your'} car</B></>
+  const from = old ? old.till + 1 : Date.now(), of = { plate: plate(c.plate), category: c.category, name: p.name, till: from + p.days * 864e5 - 1, no: 'SKC-P', daysLeft: p.days }
+  return <><h2>{old ? 'Renew your pass' : 'Get a pass'}</h2><form onSubmit={e => { e.preventDefault(); void run(async () => { const r = await api.buy(c.plate, p.id, design, p.paise); setPlans(r.plans); open({ k: 'passcard', id: r.id, fresh: true }) }) }}>
+    <label>Car<select value={c.plate} onChange={e => setCar(e.target.value)}>{cars.map(x => <option key={x.plate} value={x.plate}>{plate(x.plate)}</option>)}</select></label>
+    <fieldset><legend>Pass</legend>{list.map(x => <label className="rad" key={x.id}><input type="radio" name="p" checked={x.id === p.id} onChange={() => setPlan(x.id)} /><span>{x.name}</span><b>{rs(x.paise)}</b></label>)}</fieldset>
     <div className="chosen"><PassPic design={design} of={of} /><button type="button" className="lnk" aria-expanded={pick} onClick={() => setPick(!pick)}>{pick ? 'Close designs' : 'Change design'}</button></div>{pick && <DesignPicker of={of} now={design} pick={d => { setDesign(d); setPick(false) }} />}
-    <Err>{error}</Err><button className="b main" disabled={busy}>Pay and get the pass</button></form></>
+    <p className="fine">Only for {plate(c.plate)} as a {kind}. {old ? `Starts ${day(from)}, when the old pass ends.` : 'Starts today.'} If the vehicle type is wrong, remove the car and add it again before you pay.</p>
+    <Err>{error}</Err><button className="b main" disabled={busy}>{busy ? 'Please wait' : `Pay ${rs(p.paise)}`}</button></form></>
 }
 function PassCard({ id, fresh }: { id: string; fresh?: boolean }) {
   const { api, plans, setPlans } = useSite(), [pick, setPick] = useState(false), { error, run } = useTry(), p = plans.passes.find(x => x.id === id)
@@ -70,7 +76,7 @@ function PassCard({ id, fresh }: { id: string; fresh?: boolean }) {
   return <><h2>{fresh ? 'Your pass is ready' : `${p.name} pass`}</h2><PassStage design={p.design} of={look(p)} />
     <button type="button" className="b line" aria-expanded={pick} onClick={() => setPick(!pick)}>{pick ? 'Close designs' : 'Change design'}</button><Err>{error}</Err>
     {pick && <DesignPicker of={look(p)} now={p.design} pick={d => { setPick(false); void run(async () => setPlans(await api.design(id, d))) }} />}
-    <p><b>{daysLeft(p.till)} days left</b>, till {day(p.till)}. Your vehicle number is your pass. Nothing to print or carry: take the slip at the gate, there is nothing to pay.</p></>
+    <p><b>{p.from > Date.now() ? `Starts ${day(p.from)}` : `${daysLeft(p.till)} days left`}</b>, till {day(p.till)}. Your vehicle number is your pass. Nothing to print or carry: take the slip at the gate, there is nothing to pay.</p></>
 }
 function Remove() {
   const { api, close, say } = useSite(), { error, busy, run } = useTry()

@@ -71,6 +71,10 @@ export const passOf = (p: Plans, plateNo: string) => p.passes.find(x => x.plate 
 export const look = (p: Pass) => ({ plate: plate(p.plate), category: p.category, name: p.name, till: p.till, no: p.no, daysLeft: daysLeft(p.till) })
 export const STEPS = ['New', 'In progress', 'Resolved']
 export const stepOf = (s: string) => s === 'new' ? 0 : s === 'open' ? 1 : 2
+/** What the Owner has opened: passes with a price, vehicle types with spaces for booking. */
+export const useOpen = () => { const { info, plans } = useSite(); return { pass: Boolean(info?.passes?.length), book: Boolean(info?.booking?.length), hasPass: plans.passes.length > 0, hasBooking: plans.bookings.length > 0 } }
+/** The lowest price of a pass, for "from". */
+export const fromPrice = (p: SiteInfo['passes'][number]) => Math.min(...Object.values(p.prices))
 export const firstName = (p: Person) => p.name.split(/\s+/)[0].slice(0, 16)
 /** Whose account this is, with the way out. */
 export const Who = () => { const { person, act } = useSite(); return person && <div className="who"><i aria-hidden="true">{(person.name || person.email || 'P')[0].toUpperCase()}</i><p><b>{person.name || 'Your account'}</b>{person.email}</p><button className="out" onClick={() => act('logout')}>Logout</button></div> }
