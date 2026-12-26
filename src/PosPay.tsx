@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { dur, prettyPlate, rupees, type Ticket } from './engine'
+import { dur, GATE_QR_MS as VALID_MS, prettyPlate, rupees, type Ticket } from './engine'
 import { callParkingPayment } from './parking-api'
 import { chime } from './done'
 import { Ico, QR } from './ui'
@@ -9,7 +9,6 @@ type PaymentStatus = { success: boolean; status: 'paid' | 'exited'; revision: nu
 type Code = { text?: string; image?: string; link?: boolean }
 
 const NO_QR = 'Direct UPI QR is not switched on for this Razorpay account, so no QR was shown. Ask Razorpay support to enable "QR Codes". Take cash for now.'
-const VALID_MS = 30 * 60_000 // Razorpay closes the QR after 30 minutes (close_by on the server)
 
 /**
  * Q9 "Scan & pay" at the exit gate: Razorpay's single-use UPI QR for the exact amount, a 30-minute timer,

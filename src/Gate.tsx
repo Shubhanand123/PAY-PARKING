@@ -11,7 +11,7 @@ import { nativeApp, PlateReader, testBuild } from './native'
 import { cancelTicket, createEntry, logLookup, markPrinted, recordExit, takeCash } from './actions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  activeTariff, billFor, charge, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
+  activeTariff, billFor, billNow, charge, gateQrOutdated, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
   isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
 } from './engine'
 import { printSlip } from './print'
@@ -138,7 +138,7 @@ function DaySummary({ db }: { db: DB }) {
   const upi = pays.filter(p => p.method !== 'cash').reduce((s, p) => s + p.amountPaise, 0)
   const parked = db.tickets.filter(t => t.status === 'inside' || t.status === 'paid')
   let due = 0
-  for (const t of parked) { try { due += billFor(db, t, now).duePaise } catch { /* skip */ } }
+  for (const t of parked) { try { due += billNow(db, t, now).duePaise } catch { /* skip */ } }
   const cats = db.categories.map((c, i) => ({ c, n: parked.filter(t => t.category === c.id).length, color: RING[i % RING.length] }))
   let acc = 0
   const stops = parked.length ? cats.filter(x => x.n).map(x => { const a = acc; acc += x.n / parked.length * 100; return `${x.color} ${a}% ${acc}%` }).join(',') : 'var(--color-border) 0 100%'
@@ -330,16 +330,43 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
   // An open UPI QR on this ticket: go straight to the pay screen.
   // Make the UPI QR in the background as soon as the bill opens, so it shows instantly when UPI is tapped.
   // If the operator takes cash instead, that QR is closed first (see the Cash button).
+  // The bill always shows what is due now; a QR made for an older amount (or expired) is closed and made again.
   const prefetched = useRef(new Set<string>())
+  const preparing = useRef<Promise<{ rev: number; open: boolean } | undefined> | undefined>(undefined) // Cash and UPI wait for this
+  const dueNow = t?.status === 'inside' ? billNow(db, t, now).duePaise : 0
+  const outdated = Boolean(t && gateQrOutdated(db, t, now))
+  const prepareQr = (x: Ticket, replace: boolean) => {
+    const work = (async () => {
+      let state: { rev: number; open: boolean } | undefined
+      if (replace) {
+        // Razorpay closes the old QR and confirms nothing was paid on it.
+        const closed = await callParkingPayment<{ revision: number }>('switch-to-cash', { ticket_id: x.id })
+        setRev(closed.revision)
+        state = { rev: closed.revision, open: false }
+      }
+      const due = billNow(db, x, Date.now()).duePaise
+      if (due < 100) return state
+      try {
+        const r = await callParkingPayment<{ snapshot?: { db: DB } }>('create-order', { ticket_id: x.id, amount: due, currency: 'INR', receipt: x.id, upi_qr: true })
+        const fresh = r.snapshot?.db.tickets.find(y => y.id === x.id)
+        if (fresh) { setRev(fresh.rev); state = { rev: fresh.rev, open: Boolean(fresh.onlineCheckout) } }
+      } catch { /* the pay screen makes one when UPI is tapped */ }
+      return state
+    })()
+    preparing.current = work
+    const done = () => { if (preparing.current === work) preparing.current = undefined }
+    work.then(done, done)
+    return work
+  }
   useEffect(() => {
-    if (!t || t.status !== 'inside' || t.onlineCheckout || !apiEnabled || !db.razorpayEnabled || !navigator.onLine) return
-    const due = billFor(db, t, Date.now()).duePaise
-    if (due < 100 || prefetched.current.has(t.id)) return
-    prefetched.current.add(t.id)
-    void callParkingPayment<{ snapshot?: { db: DB } }>('create-order', { ticket_id: t.id, amount: due, currency: 'INR', receipt: t.id, upi_qr: true })
-      .then(r => { const fresh = r.snapshot?.db.tickets.find(x => x.id === t.id); if (fresh) setRev(fresh.rev) })
-      .catch(() => { prefetched.current.delete(t.id) })
-  }, [t?.id, t?.status]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!t || t.status !== 'inside' || paying || busy || preparing.current || !apiEnabled || !db.razorpayEnabled || !navigator.onLine) return
+    if (t.onlineCheckout ? !outdated : dueNow < 100) return
+    // Once per amount and QR: a refusal is not repeated in the background, and a cancelled QR does not come back by itself.
+    const key = t.id + ':' + dueNow
+    if (prefetched.current.has(key + ':' + (t.onlineCheckout?.orderId ?? ''))) return
+    prefetched.current.add(key + ':').add(key + ':' + (t.onlineCheckout?.orderId ?? ''))
+    prepareQr(t, Boolean(t.onlineCheckout)).catch(() => {}) // Cash and UPI close the old QR themselves and show the reason
+  }, [t?.id, t?.status, dueNow, outdated, paying, busy]) // eslint-disable-line react-hooks/exhaustive-deps
   // H2 header: the Entry/Exit switch shows only on the lookup and the bill, not on the QR or the receipt.
   const flow = !t ? '' : paying ? 'Pay by UPI' : t.status === 'paid' || t.status === 'exited' ? 'Receipt' : ''
   useLayoutEffect(() => { onFlow?.(flow) }, [flow, onFlow])
@@ -386,7 +413,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
     autoPrinted.current = paidNow.id
     void printReceipt(paidNow)
   })
-  const reset = () => { setId(null); setPaying(false); setMenu(false); setQ(''); setScannedPlate(false); setPlateAlternatives([]); setPick(null); setCancelling(false); setReason('') }
+  const reset = () => { prefetched.current.clear(); setId(null); setPaying(false); setMenu(false); setQ(''); setScannedPlate(false); setPlateAlternatives([]); setPick(null); setCancelling(false); setReason('') }
 
   // The POS's built-in barcode scanner types the ticket QR like a keyboard and presses Enter.
   const wedge = useRef({ find, reset, toast, ticket: t })
@@ -417,7 +444,8 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
   }, [])
 
   if (t) {
-    const b = billFor(db, t, now)
+    // The pay screen keeps the amount of the QR being paid; everywhere else the bill is for leaving now.
+    const b = paying ? billFor(db, t, now) : billNow(db, t, now)
     const cat = db.categories.find(c => c.id === t.category)
     const tv = db.tariffs.find(x => x.id === t.tariffId)!
     const rate = tv.rates[t.category]
@@ -504,7 +532,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
           {phonePaid > 0 && <div className="bl minus"><div><span>Paid on phone</span><small>Razorpay, before reaching the gate</small></div><b className="num">− {rupees(phonePaid)}</b></div>}
           <div className="rule-chips">
             <span>{tv.graceMin} min free</span>{rate.capPaise > 0 && <span>Max {rupees(rate.capPaise)} / 24h</span>}<span>After {rate.firstHours}h: {rupees(rate.perHourPaise)} / hour</span>
-            <span>{t.onlineCheckout ? 'UPI QR ready · amount fixed' : 'Checked again before payment'}</span>
+            <span>{t.onlineCheckout && !outdated ? 'UPI QR ready for ' + rupees(b.duePaise) : 'Checked again before payment'}</span>
           </div>
         </div>
         <div className={'due-navy' + (b.duePaise ? '' : ' zero')}>
@@ -516,14 +544,27 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
         {!navigator.onLine && b.duePaise > 0 && <p className="offline-note">No internet: UPI is off. Take cash; it is saved on this POS and sent when the internet is back.</p>}
         {!stale && (b.duePaise
           ? <div className="actionbar duo">
-            {upi && <button className="btn btn-xl pay-btn upi" disabled={busy} onClick={() => setPaying(true)}><Ico n="qr" size={24} /><span><b>UPI</b><small>{t.onlineCheckout ? 'QR ready' : 'Razorpay QR'}</small></span></button>}
+            {upi && <button className="btn btn-xl pay-btn upi" disabled={busy} onClick={() => act('', async () => {
+              // An old QR is on the ticket: wait if it is being replaced right now. Otherwise the pay screen opens at once.
+              const ready = t.onlineCheckout ? await preparing.current?.catch(() => undefined) : undefined
+              // Never open a QR made for an older amount: close it first, then show one for the bill as of now.
+              if (!ready?.open && gateQrOutdated(db, t, Date.now())) {
+                try { await prepareQr(t, true) } catch (error) { if (!/already paid/i.test((error as Error).message)) throw error } // paid after all: the pay screen picks it up
+              }
+              setPaying(true)
+            })}><Ico n="qr" size={24} /><span><b>UPI</b><small>{t.onlineCheckout && !outdated ? 'QR ready' : 'Razorpay QR'}</small></span></button>}
             <button className="btn btn-xl pay-btn cash" disabled={busy} onClick={() => act('', async () => {
-              let r0 = rev, due = b.duePaise
-              if (t.onlineCheckout) {
+              const ready = await preparing.current?.catch(() => undefined) // a QR is being made or replaced: let it finish
+              let r0 = ready?.rev ?? rev
+              const due = b.duePaise
+              if (ready ? ready.open : t.onlineCheckout) {
                 // Close the ready UPI QR first (Razorpay confirms nothing was paid), then take cash for the bill as of now.
                 const closed = await callParkingPayment<{ revision: number }>('switch-to-cash', { ticket_id: t.id })
                 r0 = closed.revision
-                due = billFor(db, { ...t, onlineCheckout: undefined }, Date.now()).duePaise
+                setRev(r0)
+                // The amount must be the one on the button: if an hour started just now, show the new amount first.
+                const current = billNow(db, t, Date.now()).duePaise
+                if (current !== due) throw new Error(`Amount is now ${rupees(current)} (a new hour started). Collect ${rupees(current)}, then tap Cash again.`)
               }
               const r = await takeCash(me.id, t.id, r0, due); setRev(r.rev); cashCelebrate(due, prettyPlate(t.plate))
             })}>
@@ -580,7 +621,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
             <button key={x.id} className="listrow vrow" onClick={() => open(x, 'search')}>
               <span className="vr-ico"><Ico n={db.categories.find(c => c.id === x.category)?.icon ?? 'car'} size={26} /></span>
               <span className="vr-main"><b>{prettyPlate(x.plate)}</b><small>in {fmtTime(x.entryAt)} · {dur(now - x.entryAt)}</small></span>
-              {x.status === 'paid' ? <Pill tone="ok">Paid</Pill> : <span className="vr-fee num">{rupees(billFor(db, x, now).duePaise)}</span>}
+              {x.status === 'paid' ? <Pill tone="ok">Paid</Pill> : <span className="vr-fee num">{rupees(billNow(db, x, now).duePaise)}</span>}
             </button>
           ))}
           {active.length > 0 && !filtered.length && <p className="muted center">No vehicle inside matches “{q}”.</p>}
@@ -713,7 +754,7 @@ export function TimeStrip({ from, to, live }: { from: number; to: number; live: 
 
 /** Exit bill time bar: in → now, with the first slab and the extra hours marked. */
 function SlabBar({ from, to, firstHours, firstPaise, perHourPaise }: { from: number; to: number; firstHours: number; firstPaise: number; perHourPaise: number }) {
-  const minutes = Math.max(0, (to - from) / 60000)
+  const minutes = Math.max(0, Math.floor((to - from) / 60000)) // whole minutes, like the bill
   const extra = Math.max(0, Math.ceil(minutes / 60) - firstHours)
   const span = Math.max(minutes, firstHours * 60)
   const first = Math.min(minutes, firstHours * 60) / span
