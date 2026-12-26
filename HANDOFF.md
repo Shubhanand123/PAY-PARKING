@@ -20,6 +20,7 @@ Work branch: `claude/receipts`. Live site = branch `codex/pay-parking-live` (Clo
   Privacy: complaints, ratings, reports and cash closes are stripped from every non-Owner snapshot and from the ticket page (`publishState`, `customerView`); the activity log only records complaint number + type. Retention: resolved → closed after 7 quiet days; closed → deleted with photos after 180 days (Edge Function `ping` → `tidyComplaints`).
   Public pages `#/privacy`, `#/terms` (DPDP Act wording, grievance officer from Settings → Grievance officer), links in the ticket page footer.
   Migration `202611280002_parking_complaints.sql` (private `complaints` storage bucket) — written, NOT applied.
+- 26 Dec 2026 (branch `claude/project-thread-n9asjq`, NOT live): written feedback (`FeedbackSheet`, `ratings[].comment`, Owner → Complaints → Written feedback) and `#/complaint` status check by complaint number + mobile (public server action `findComplaint` returns the ticket token). Go live: Edge Function first, then the site. No migration.
 - Tests: `tests/closing-complaints-reports.test.ts`, `tests/server-care.test.ts` (all 28 pass: `node --test --experimental-strip-types tests/*.test.ts`).
 
 ## To go live (only after the owner tests and says "go live")

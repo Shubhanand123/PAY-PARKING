@@ -100,7 +100,12 @@
 .cc-faces button.on { background: var(--color-accent-subtle); border-color: var(--color-accent-solid); scale: 1.06; }
 .cc-faces button.on span { filter: none; }
 .cc-faces button:active { scale: .94; }
-.cc-raise { align-self: stretch; }
+.cc-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .cc-acts .btn { width: 100%; padding-inline: 8px; }
+.cc-said { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--color-bg-subtle); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cs-form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; } .cs-form .btn { margin-top: 6px; }
+.cs-help { font-size: 14px; color: var(--color-text-secondary); margin: 6px 0 0; }
+.fb-row { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-border); }
+.fb-face { font-size: 26px; line-height: 1.2; } .fb-row > div { min-width: 0; } .fb-row p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .fb-row small { color: var(--color-text-secondary); font-size: 12.5px; }
 .cp-note.bad { color: var(--color-danger-text); }
 .cc-thread { display: flex; flex-direction: column; gap: 8px; }
 .cc-thread-head { display: flex; justify-content: space-between; align-items: center; }

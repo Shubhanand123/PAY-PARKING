@@ -120,7 +120,8 @@ export const fmtDT = (t: number) => `${fmtDate(t)}, ${fmtTime(t)}`
 export const istDay = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: IST }) // YYYY-MM-DD
 export const istHour = (t: number) => Number(new Date(t).toLocaleString('en-GB', { timeZone: IST, hour: '2-digit', hour12: false }))
 export function dur(ms: number) {
-  const m = Math.max(0, Math.round(ms / MIN)); const h = Math.floor(m / 60)
+  // Whole minutes, like the bill: 15h 0m 40s is shown (and billed) as 15h 0m, not 15h 1m.
+  const m = Math.max(0, Math.floor(ms / MIN)); const h = Math.floor(m / 60)
   return h ? `${h}h ${m % 60}m` : `${m}m`
 }
 
@@ -175,7 +176,9 @@ export function charge(minutes: number, rate: Rate, graceMin: number): { lines: 
   if (minutes <= graceMin) return { lines: [{ label: `Within ${graceMin}-min grace`, paise: 0 }], total: 0, hours: 0, inGrace: true }
   const lines: Line[] = []
   let total = 0
-  const days = Math.floor(minutes / (24 * 60))
+  // No daily maximum: the first block is paid once, then every started hour, however long the stay (owner's rule, 26 Dec 2026).
+  // With a daily maximum: each 24 hours is a period of its own, at most the maximum.
+  const days = rate.capPaise ? Math.floor(minutes / (24 * 60)) : 0
   let rest = minutes - days * 24 * 60
   const dayCharge = (mins: number) => {
     if (mins <= 0) return { p: 0, extra: 0 }
@@ -184,8 +187,8 @@ export function charge(minutes: number, rate: Rate, graceMin: number): { lines: 
     return { p: rate.firstPaise + extra * rate.perHourPaise, extra }
   }
   const full = dayCharge(24 * 60)
-  const fullDay = rate.capPaise ? Math.min(full.p, rate.capPaise) : full.p
-  if (days) { lines.push({ label: `${days} × full day (24h${rate.capPaise ? ', capped' : ''})`, paise: days * fullDay }); total += days * fullDay }
+  const fullDay = Math.min(full.p, rate.capPaise)
+  if (days) { lines.push({ label: `${days} × full day (24h, capped)`, paise: days * fullDay }); total += days * fullDay }
   // After whole days, the remaining time is a fresh period with its own cap.
   if (rest > 0) {
     if (days && rest <= graceMin) rest = 0
@@ -208,6 +211,22 @@ export function prepaidPrice(hours: number, rate: Rate) {
 /** Minutes to drive out after paying online, before the stay is billed again. */
 export const PAID_LEAVE_MIN = 5
 
+/** The gate's UPI QR is payable for 30 minutes (close_by on the server). */
+export const GATE_QR_MS = 30 * MIN
+
+/** The gate opened a UPI QR for this ticket and its 30 minutes are over: nobody can pay it any more. */
+export function gateQrExpired(t: Ticket, now: number) {
+  return Boolean(t.onlineCheckout?.orderId.startsWith('qr_') && !t.upiCheck && now >= t.onlineCheckout.billedAt + GATE_QR_MS)
+}
+
+/** The bill for leaving right now, whatever amount an open QR or phone payment was made for. */
+export const billNow = (db: DB, t: Ticket, at: number) => billFor(db, t.onlineCheckout && t.status === 'inside' ? { ...t, onlineCheckout: undefined } : t, at)
+
+/** The gate's UPI QR is for another amount than what is due now, or it has expired: it must be replaced before anyone pays. */
+export function gateQrOutdated(db: DB, t: Ticket, now: number) {
+  return t.status === 'inside' && Boolean(t.onlineCheckout?.orderId.startsWith('qr_')) && (gateQrExpired(t, now) || t.onlineCheckout!.amount !== billNow(db, t, now).duePaise)
+}
+
 export function billFor(db: DB, t: Ticket, at: number): Bill {
   const tv = db.tariffs.find(x => x.id === t.tariffId)!
   const rate = tv.rates[t.category]
@@ -215,7 +234,10 @@ export function billFor(db: DB, t: Ticket, at: number): Bill {
   // Later than that, the stay is billed again for the real time and only the difference is due at the exit.
   const lastOnline = t.status === 'inside' ? Math.max(0, ...db.payments.filter(p => p.ticketId === t.id && p.kind === 'exit').map(p => p.at)) : 0
   const billAt = lastOnline && at >= lastOnline && at - lastOnline <= PAID_LEAVE_MIN * MIN ? lastOnline : at
-  const minutes = Math.floor(((t.billedAt ?? t.onlineCheckout?.billedAt ?? t.exitAt ?? billAt) - t.entryAt) / MIN)
+  // An open online payment holds its amount only while it can still be paid. A QR made hours ago (the exit bill was opened,
+  // then the vehicle stayed) must not freeze the price: the stay is billed for the real time again.
+  const heldAt = t.onlineCheckout && at < t.onlineCheckout.billedAt + GATE_QR_MS ? t.onlineCheckout.billedAt : undefined
+  const minutes = Math.floor(((t.billedAt ?? heldAt ?? t.exitAt ?? billAt) - t.entryAt) / MIN)
   const c = charge(minutes, rate, tv.graceMin)
   const prepaid = db.payments.filter(p => p.ticketId === t.id && p.kind === 'prepaid').reduce((s, p) => s + p.amountPaise, 0)
   const paidExit = db.payments.filter(p => p.ticketId === t.id && p.kind === 'exit').reduce((s, p) => s + p.amountPaise, 0)

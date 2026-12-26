@@ -68,11 +68,43 @@ export function cancelRazorpayLink(credentials: RazorpayCredentials, linkId: str
 type RazorpayQr = { id: string; status: string; payment_amount: number; image_content?: string; image_url?: string }
 
 /** Single-use UPI QR for an exact amount. Any UPI app can pay it (live mode only; test-mode QRs cannot be paid from real apps). */
-export function createRazorpayQr(credentials: RazorpayCredentials, amount: number, ticketId: string) {
-  return request<RazorpayQr>(credentials, 'payments/qr_codes', {
+export async function createRazorpayQr(credentials: RazorpayCredentials, amount: number, ticketId: string) {
+  const qr = await request<RazorpayQr>(credentials, 'payments/qr_codes', {
     type: 'upi_qr', name: 'Parking', usage: 'single_use', fixed_amount: true, payment_amount: amount,
     description: 'Parking ticket ' + ticketId, close_by: Math.floor(Date.now() / 1000) + 1800,
   })
+  // This account gets the QR only as a branded picture. Read the UPI text out of that very picture, every time.
+  // Never build it from a saved pattern: on 26 Dec 2026 Razorpay's own QRs carried merchant code mc=7523 while
+  // the copied text (25 Nov) still had mc=7349, the likely reason a payment was refused.
+  if (!qr.image_content && qr.image_url) qr.image_content = await upiTextFromPicture(qr.image_url, qr.id, amount)
+  return qr
+}
+
+/** The UPI text only if it is a QR for this id and this amount; otherwise the gate shows Razorpay's picture itself. */
+export function checkedUpiText(text: string | undefined, qrId: string, amount: number) {
+  if (!text || !/^upi:\/\/pay\?/i.test(text)) return undefined
+  const query = new URLSearchParams(text.slice(text.indexOf('?') + 1))
+  return Math.round(Number(query.get('am')) * 100) === amount && query.get('tr')?.includes(qrId.slice(3)) ? text : undefined
+}
+
+async function upiTextFromPicture(url: string, qrId: string, amount: number) {
+  try {
+    const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(8_000) })
+    if (!response.ok) throw new Error('HTTP ' + response.status)
+    const { Buffer } = await import('node:buffer')
+    const bytes = Buffer.from(await response.arrayBuffer())
+    const { default: jsQR } = await import('npm:jsqr@1.4.0')
+    const picture = bytes[0] === 0x89
+      ? (await import('npm:pngjs@7.0.0')).PNG.sync.read(bytes)
+      : (await import('npm:jpeg-js@0.4.4')).default.decode(bytes, { useTArray: true })
+    const pixels = new Uint8ClampedArray(picture.data.buffer, picture.data.byteOffset, picture.data.byteLength)
+    const text = checkedUpiText(jsQR(pixels, picture.width, picture.height)?.data, qrId, amount)
+    if (!text) throw new Error('no matching UPI text in the picture')
+    return text
+  } catch (error) {
+    console.error('QR picture ' + qrId + ' not read: ' + (error instanceof Error ? error.message : String(error)))
+    return undefined
+  }
 }
 
 /** The QR's payment for the exact amount. A UPI payment is "authorized" (money received) a few seconds before

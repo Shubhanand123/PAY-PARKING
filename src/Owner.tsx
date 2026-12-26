@@ -3,7 +3,7 @@ import { apiEnabled, callParking, openAccess } from './parking-api'
 import { publishTariff, saveSettings } from './actions'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  activeTariff, billFor, charge, dur, findTicketBySlip, fmtDT, fmtTime, istDay, istHour, prettyPlate, rupees,
+  activeTariff, billNow, charge, dur, findTicketBySlip, fmtDT, fmtTime, istDay, istHour, prettyPlate, rupees,
   type AuditKind, type DB, type Rate, type Settings, type Staff, type Ticket,
 } from './engine'
 import { Ico, Pill, QR, useNow } from './ui'
@@ -70,7 +70,7 @@ function Overview({ db, live }: { db: DB; live?: ReactNode }) {
     const hours = Array.from({ length: 24 }, (_, h) => ({ h, i: tIn.filter(t => istHour(t.entryAt) === h).length, o: tOut.filter(t => istHour(t.exitAt!) === h).length }))
     const byCat = db.categories.map(c => ({ name: c.name, icon: c.icon, n: inside.filter(t => t.category === c.id).length, rev: db.payments.filter(p => istDay(p.at) === today && db.tickets.find(t => t.id === p.ticketId)?.category === c.id).reduce((a, p) => a + p.amountPaise, 0) }))
     const longStay = inside.filter(t => now - t.entryAt > 12 * 36e5)
-    const openRunning = inside.reduce((a, t) => a + billFor(db, t, now).duePaise, 0)
+    const openRunning = inside.reduce((a, t) => a + billNow(db, t, now).duePaise, 0)
     return { inside, tIn, tOut, cash, online, cancels, avg, lostSlip, reprints, receiptReprints, freeToday, waivedToday, daily, hours, byCat, longStay, openRunning }
   }, [db, now, today])
   const cap = db.settings.capacity
