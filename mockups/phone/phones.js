@@ -54,7 +54,7 @@ const dev = () => document.querySelector(`.dv[data-n="${last ?? sel}"]`) || $('.
 PHONES.go = k => { const d = dev(), s = scroller(d), e = k && d.querySelector(`[data-sec="${k}"]`), z = wide() ? +getComputedStyle(d).zoom || 1 : 1; s.scrollTo({ top: e ? (e.getBoundingClientRect().top - (wide() ? d.getBoundingClientRect().top : 48)) / z + s.scrollTop : 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }) }
 // on a big screen all four stand side by side, at the largest size that fits
 function size() { if (!wide()) return; const w = document.documentElement.clientWidth, z = Math.min(1, (w - 40 - 3 * 24) / 4 / 390); $('#page').style.setProperty('--z', z); $('#page').style.setProperty('--hh', Math.round(Math.max(560, innerHeight - 48 - 74) / z) + 'px') }
-let was = wide(); addEventListener('resize', () => { if (was !== wide()) { was = wide(); show() } else size() })
+let was = wide(); addEventListener('resize', () => { if (window.SITE) return; if (was !== wide()) { was = wide(); show() } else size() })
 // the dialog opens as a sheet inside the phone that was touched
-document.addEventListener('click', e => { const d = e.target.closest('.dv'); if (d) last = d.dataset.n; const t = e.target.closest('[data-p4]'); if (t) { sel = last = +t.dataset.p4; history.replaceState(null, '', '#' + (sel + 1)); show() } if (wide()) { const r = dev().getBoundingClientRect(); dlg.style.cssText = `--x:${r.left}px;--w:${r.width}px;--b:${Math.max(0, innerHeight - r.bottom)}px` } else dlg.style.cssText = `--x:0px;--w:${document.documentElement.clientWidth}px;--b:0px` }, true)
-show()
+if (!window.SITE) document.addEventListener('click', e => { const d = e.target.closest('.dv'); if (d) last = d.dataset.n; const t = e.target.closest('[data-p4]'); if (t) { sel = last = +t.dataset.p4; history.replaceState(null, '', '#' + (sel + 1)); show() } if (wide()) { const r = dev().getBoundingClientRect(); dlg.style.cssText = `--x:${r.left}px;--w:${r.width}px;--b:${Math.max(0, innerHeight - r.bottom)}px` } else dlg.style.cssText = `--x:0px;--w:${document.documentElement.clientWidth}px;--b:0px` }, true)
+if (!window.SITE) show()

@@ -79,7 +79,7 @@ const D = [
     <section class="care" id="care"><div><h2>Something went wrong?</h2><p>Tell us in one minute. You get a number, and you can see our reply here.</p>${btn('complain', 'Make a complaint', 'main', 'msg')}</div>${trackForm()}</section>${foot()}</div>`],
 
   ['Parking floor', () => { const bay = (a, t, c) => `<button class="bay ${c}" data-do="${a}">${t}</button>`; return `<div class="d2${S.user ? ' in2' : ''}"><section class="top">${head(NAV)}<button class="b gate" data-do="help">${ico('tel')}Call gate</button>${S.user ? mine() + '<h2 class="ask">What do you need?</h2>' : '<h1 class="ask">What do you need today?</h1>'}
-      ${phone()}<div class="lot">${pic('s2', 's2', 2048, 1280, 'A blue parking floor from above, with a PARKER bus, cars, bikes and scooters')}
+      ${window.SITE ? '' : phone()}<div class="lot">${pic('s2', 's2', 2048, 1280, 'A blue parking floor from above, with a PARKER bus, cars, bikes and scooters')}
       ${bay('scan', 'Scan slip', 't1 l1 hot')}${bay('add', 'Add your car', 't2 l2')}${bay('book', 'Book a space', 't4 l3')}${bay('pass', 'Get a pass', 't5 l5')}${S.user ? bay('my', 'My parking', 't6 l6') : bay('login', 'Login', 't6 l6')}
       ${bay('go:rates', 'Rates', 'b0 r0')}${bay('complain', 'Make a complaint', 'b2 r1')}${bay('go:care', 'Track complaint', 'b3 r3')}${bay('lost', 'Lost your slip', 'b5 r4')}${bay('help', 'Call the gate', 'b6 r6')}</div></section>
     <section class="rt" id="rates"><h2>First 2 hours</h2><div>${Object.entries(RATES).map(([n, r]) => `<div><span>${ride(n)}</span><b>${rs(r[0])}</b><h3>${n}</h3><p>${rs(r[1])} each extra hour</p><p>${rs(r[2])} for 24 hours</p></div>`).join('')}</div><p>Leave within 5 minutes and it is free. Pay by UPI or cash at the exit gate.</p></section>

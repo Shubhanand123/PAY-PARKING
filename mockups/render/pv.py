@@ -45,6 +45,49 @@ elif k=='tag':
     # right side runs from bottom right up to (w/2, h/2-r); order of P is counter clockwise starting at right,top arc start
     poly=[(w/2,hole[0][1]+.10)]+out+[(w/2,hole[-1][1]+.10)]+hole[::-1]
     slab(poly,.05,body,h/2+.02,bev=.012); skin('tx_tag0.png',poly,w,h,-.0262,h/2+.02,rough=.35,coat=.5); skin('tx_tag1.png',poly,w,h,.0262,h/2+.02,True,.35,0,.5); tgt=(0,0,h/2+.02); eye=(0,-8.4,2.3)
+elif k in('gate','meter','sign'):
+    def tx(t,x,z,size,m,y,f=SF,back=False,p=None,ext=.008):
+        o=text(t,(-x if back else x,-y if back else y,z),size,m,p or root,rot=(R(90),0,R(180) if back else 0),ext=ext,font=f); return o
+    navy=mat('nv','#10205a',.35,coat=.6); blue=mat('bl','#1b46b8',.32,coat=.8); wh=mat('w8','#f6f8fc',.4,coat=.4); org=mat('og','#f97316',.35,coat=.5); dk=mat('dk8','#14161c',.55); al=mat('al8','#c5cbd6',.25,1)
+    if k=='gate':
+        cx=-1.25; pl=rr(3.9,1.5,.2)
+        box((0,0,.07),(3.9,1.35,.14),navy,root,bev=.05,seg=5)
+        box((cx,0,.86),(.52,.52,1.46),blue,root,bev=.09,seg=6); box((cx,0,1.62),(.40,.40,.07),dk,root,bev=.03); cyl((cx,0,1.72),.10,.13,mat('bcn','#ffb21a',.3,emit=2.2),root,bev=.04)
+        for b in(0,1): tx('P',-cx if b else cx,.95,.62,wh,-.262,back=b)
+        for y in(-.33,.33): cyl((cx,y,1.36),.14,.10,dk,root,rot=(R(90),0,0),bev=.02)
+        for y in(-.33,): 
+            n=9; seg=2.95/n
+            for i in range(n): box((cx+.12+seg*(i+.5),y,1.36),(seg,.07,.17),org if i%2==0 else wh,root,bev=.008)
+        for x in(-.35,1.25): box((x,-.33,1.16),(.045,.03,.28),al,root,bev=.006)
+        slab(rr(2.36,.66,.09),.07,wh,.74,bev=.018).location=(.45,-.33,0)
+        for b in(0,1): tx('GA 07 AB 1234',.45,.63 if 0 else .655,.50,navy,-.372 if not b else .288+.002,back=False) if not b else text('GA 07 AB 1234',(.45,-.33+.042,.655),.50,navy,root,rot=(R(90),0,R(180)),ext=.008,font=SF)
+        box((1.62,-.33,.40),(.07,.07,.56),al,root,bev=.01)
+        tgt=(0,0,.92); eye=(0,-8.7,2.6)
+    elif k=='meter':
+        w,h=3.3,2.5; slab(rr(w,h,.38),.95,navy,h/2+.02,bev=.09,seg=6)
+        for b in(-1,1): slab(rr(w-.34,h-.34,.24),.05,blue,h/2+.02,bev=.015).location=(0,b*.475,0)
+        slab(rr(2.1,1.16,.12),.06,dk,1.52,bev=.02).location=(0,-.49,0); D=[('2','3','4'),('0','1','2')]
+        for q,(x,ds) in enumerate(((-.48,D[0]),(.48,D[1]))):
+            cyl((x,-.17,1.52),.56,.90,wh,root,rot=(0,R(90),0),bev=.02)
+            for j,d in enumerate(ds):
+                a=R((j-1)*46); r=.568; text(d,(x,-.17-r*math.cos(a),1.52-r*math.sin(a)*1.0-.0),.86,navy,root,rot=(R(90)-(-a),0,0),ext=.004,font=SF)
+        for z in(2.02,1.02): box((0,-.60,z),(2.1,.30,.16),dk,root,bev=.03)
+        for x in(-1.0,1.0): box((x,-.60,1.52),(.12,.30,1.12),dk,root,bev=.03)
+        box((0,-.60,1.52),(.07,.30,.95),dk,root,bev=.01)
+        tx('days left',0,.70,.30,wh,-.507,PJ); tx('GA 07 AB 1234',0,.335,.34,wh,-.507)
+        tx('GA 07 AB 1234',0,1.45,.50,wh,-.507,back=True); tx('1 month pass',0,1.05,.24,wh,-.507,PJ,True); tx('Till 26 Jan 2027',0,.72,.24,wh,-.507,PJ,True)
+        tgt=(0,0,1.24); eye=(0,-8.3,2.6)
+    else:
+        cyl((0,0,.05),.55,.10,navy,root,bev=.03); cyl((0,0,1.75),.05,3.3,al,root,bev=.01)
+        slab(rr(1.72,1.72,.2),.13,blue,2.60,bev=.02)
+        for y in(-.066,.066):
+            o=slab(rr(1.60,1.60,.16),.012,wh,2.60,bev=.002); o.location=(0,y,0); o=slab(rr(1.50,1.50,.13),.016,blue,2.60,bev=.002); o.location=(0,y,0)
+        for b in(0,1): tx('P',0,2.60,1.62,wh,-.077,back=b)
+        for zc,H in((1.22,.86),):
+            slab(rr(2.62,H,.12),.13,wh,zc,bev=.02)
+            for y in(-.066,.066): o=slab(rr(2.62-.14,H-.14,.08),.012,mat('rim','#1b46b8',.35),zc,bev=.002); o.location=(0,y,0); o=slab(rr(2.62-.20,H-.20,.06),.016,wh,zc,bev=.002); o.location=(0,y,0)
+            for b in(0,1): tx('GA 07 AB 1234',0,zc+.09,.49,navy,-.077,back=b); tx('Till 26 Jan 2027',0,zc-.235,.17,navy,-.077,PJ,b)
+        tgt=(0,0,1.76); eye=(0,-8.7,2.6)
 elif k=='tyre':
     zc=1.16; g=empty((0,0,zc),0,'g'); g.parent=root; g.rotation_euler=(R(90),0,0); ty=mat('tyre3','#15161a',.62); al=mat('ral','#c5cbd6',.22,1)
     prof=[(.76,.17),(.84,.215),(.98,.20),(1.02,.15),(1.02,-.15),(.98,-.20),(.84,-.215),(.76,-.17)]; a=96; v=[];f=[]; m=len(prof)

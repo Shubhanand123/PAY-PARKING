@@ -22,7 +22,7 @@ for f in glob.glob('v_*.png'):
         if 'passes' in d and f!='v_van.png': continue
         a.save(d+f[:-4]+'.webp',quality=86,method=5)
 P=D.replace('first-page','passes')
-for k in ('bay','tag','card','tyre','plate'):   # 24 views in one 6 x 4 sheet, and the first view alone
+for k in ('bay','tag','card','tyre','plate','gate','meter','sign'):   # 24 views in one 6 x 4 sheet, and the first view alone
     a=Image.new('RGBA',(3360,2240),(0,0,0,0))
     for i in range(24): a.paste(Image.open(f'pv/{k}_{i:02d}.png'),(i%6*560,i//6*560))
     a.save(P+k+'.webp',quality=82,method=5); Image.open(f'pv/{k}_01.png').save(P+k+'_first.webp',quality=84)

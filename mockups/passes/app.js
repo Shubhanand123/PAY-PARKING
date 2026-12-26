@@ -1,9 +1,12 @@
 const L = [
-  ['bay', 'Your own bay', 'Your vehicle stands in its own PARKER bay with its number painted in front. It matches the parking floor page, and the picture changes with the vehicle: car, bike, auto or bus.', 'Phone and windscreen sticker', '#dce7fd', '#10205a', '46%'],
-  ['tag', 'Mirror tag', 'The last day is the biggest thing on it, so the guard reads it from outside the car. Each month can have its own colour, so an old tag is seen at once.', 'Hangs on the mirror', '#ffd9b8', '#10205a', '40%'],
-  ['card', 'PARKER card', 'A metal-look card for the wallet. The QR is on the back, so the front stays clean.', 'Phone and wallet', '#e9edf5', '#10205a', '50%'],
-  ['tyre', 'Tyre key tag', 'The PARKER tyre as a real rubber tag. It stays with the key, and it works well for bikes and scooters because they have no mirror or windscreen for a tag.', 'Goes on the key ring', '#f97316', '#0b1640', '48%'],
-  ['plate', 'Number plate', 'Your number in raised letters, like a small plate. The strip below says till when it is good.', 'Dashboard, or a gift for yearly passes', '#1b46b8', '#fff', '100%'],
+  ['bay', 'Your own bay', 'Your vehicle stands in its own PARKER bay with its number painted in front. It matches the parking floor page, and the picture changes with the vehicle: car, bike, auto or bus.', 'The one now used in the website demo', '#dce7fd', '#10205a', '46%'],
+  ['tag', 'Mirror tag', 'The last day is the biggest thing on it, so you see at once till when it is good. Each month can have its own colour.', 'Shown on the phone like a mirror tag', '#ffd9b8', '#10205a', '40%'],
+  ['card', 'PARKER card', 'A metal-look card. The QR is on the back, so the front stays clean.', 'Shown on the phone like a wallet card', '#e9edf5', '#10205a', '50%'],
+  ['tyre', 'Tyre key tag', 'The PARKER tyre with your number inside it. The same tyre as in the logo.', 'Good for bikes and scooters', '#f97316', '#0b1640', '48%'],
+  ['plate', 'Number plate', 'Your number in raised letters, like a small plate. The strip below says till when it is good.', 'Good for a one-year pass', '#1b46b8', '#fff', '100%'],
+  ['gate', 'Your own gate', 'A small PARKER gate with your number hanging from the arm. In the phone the arm can lift when the pass is checked at the real gate, and stay down when the pass is over.', 'New design', '#ffe3cc', '#10205a', '64%'],
+  ['meter', 'Days left counter', 'The days left are the biggest thing on it. The numbers roll down by one each day, so nobody has to work out the last date.', 'New design', '#10205a', '#fff', '58%'],
+  ['sign', 'Parking sign', 'The blue P sign everyone knows from the road, with your number on the board under it.', 'New design', '#d9e0ec', '#10205a', '42%'],
 ]
 const N_FRAMES = 24, page = document.getElementById('page')
 page.innerHTML = L.map(([k, t, p, use, bg, fg, w], i) => `<section id="p${i + 1}" style="--bg:${bg};--fg:${fg};--w:${w}"><div class="turn" data-k="${k}"><canvas width="560" height="560" role="img" aria-label="3D model of the ${t} pass"></canvas><button>Turn it around</button></div>

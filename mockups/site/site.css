@@ -1,0 +1,3 @@
+.bar4 .view{margin-left:0!important}
+@media (max-width:700px){.bar4 small{display:block;margin-left:auto}}
+@media (max-width:700px) and (min-width:560px){.dv{max-width:none}}

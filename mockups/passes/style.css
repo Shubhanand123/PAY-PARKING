@@ -14,3 +14,5 @@ section{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:cl
 footer{display:flex;align-items:center;gap:20px;padding:32px var(--pad);font-size:15px;line-height:1.4}footer img{width:110px;height:auto}footer b{display:block;font-size:19px}
 @media(max-width:800px){section{grid-template-columns:minmax(0,1fr);gap:8px;padding-block:32px 48px;min-height:0}.txt{order:-1;gap:12px}.txt .flat{margin-top:14px}.turn{max-width:480px}body{font-size:17px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.flat .signf{box-shadow:none}
+@media(max-width:560px){.pick{padding:0 8px;gap:4px}.pick>span,.pick small{display:none}.pick div{width:100%;justify-content:space-between;gap:0}}
