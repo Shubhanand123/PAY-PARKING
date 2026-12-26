@@ -13,12 +13,11 @@ document.getElementById('pick').innerHTML = L.map((l, i) => `<a href="#p${i + 1}
 // 3D: 24 pictures of the real model, all round. Drag, press the button, or use the arrow keys.
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches
 document.querySelectorAll('.turn').forEach(el => {
-  const k = el.dataset.k, cv = el.querySelector('canvas'), g = cv.getContext('2d'), im = []; let a = 1, raf = 0, near = false
-  const draw = () => { const i = ((Math.round(a) % N_FRAMES) + N_FRAMES) % N_FRAMES, m = im[i]; if (m && m.complete && m.naturalWidth) { g.clearRect(0, 0, 560, 560); g.drawImage(m, 0, 0) } }
-  const load = i => { if (!im[i]) { im[i] = new Image(); im[i].onload = draw; im[i].src = `img/${k}_${String(i).padStart(2, '0')}.webp` } }
-  const all = () => { for (let i = 0; i < N_FRAMES; i++) load(i) }
+  const k = el.dataset.k, cv = el.querySelector('canvas'), g = cv.getContext('2d'), first = new Image(), sheet = new Image(); let a = 1, raf = 0, near = false
+  const draw = () => { const i = ((Math.round(a) % N_FRAMES) + N_FRAMES) % N_FRAMES, ok = sheet.complete && sheet.naturalWidth; if (!ok && !(first.complete && first.naturalWidth)) return; g.clearRect(0, 0, 560, 560); ok ? g.drawImage(sheet, i % 6 * 560, Math.floor(i / 6) * 560, 560, 560, 0, 0, 560, 560) : g.drawImage(first, 0, 0) }
+  first.onload = sheet.onload = draw; first.src = `img/${k}_first.webp`
+  const all = () => { if (!sheet.src) sheet.src = `img/${k}.webp` }
   const spin = (by, ms) => { cancelAnimationFrame(raf); if (still) { a += by; return draw() } const s = a, t0 = performance.now(), f = t => { const p = Math.min(1, (t - t0) / ms); a = s + by * (p < .5 ? 2 * p * p : 1 - (2 - 2 * p) ** 2 / 2); draw(); if (p < 1) raf = requestAnimationFrame(f) }; raf = requestAnimationFrame(f) }
-  load(1)
   new IntersectionObserver(e => { if (e[0].isIntersecting && !near) { near = true; all() } }, { rootMargin: '300px' }).observe(el)
   let x = null
   el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; cancelAnimationFrame(raf); x = [e.clientX, a]; el.setPointerCapture(e.pointerId) })
