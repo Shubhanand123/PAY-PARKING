@@ -1,0 +1,48 @@
+// What the screens need, whoever answers: the server (live.ts) or the test copy with sample data (demo.ts).
+import type { DB } from '../../engine'
+import type { ComplaintInput } from '../../complaints'
+import type { AccountView, SiteInfo } from '../account'
+import type { Design } from './pass-types'
+
+export type Provider = 'google' | 'apple'
+export type Person = { name: string }
+export type Booking = { id: string; plate: string; at: number; hours: number; paise: number }
+export type Pass = { id: string; no: string; plate: string; category: string; name: string; days: number; from: number; till: number; design: Design }
+export type Plan = { id: string; name: string; days: number; paise: number }
+export type Plans = { bookings: Booking[]; passes: Pass[] }
+export type Scanned = { ask: boolean; plate: string; category: string; account: AccountView }
+
+export interface Api {
+  /** Booking and passes stay hidden on the real site until the server can take them. */
+  extras: boolean
+  plans: Plan[]
+  info(): Promise<SiteInfo>
+  slip(token: string): Promise<DB>
+  rate(token: string, score: number): Promise<DB>
+  complain(token: string, input: ComplaintInput, photos: string[]): Promise<{ id: string; db: DB }>
+  write(token: string, id: string, text: string): Promise<DB>
+  find(no: string, mobile: string): Promise<string>
+
+  providers(): Promise<Provider[]>
+  /** On the real site this leaves the page and comes back signed in. */
+  login(p: Provider): Promise<void>
+  logout(): Promise<void>
+  onPerson(f: (p: Person | null) => void): () => void
+
+  account(): Promise<AccountView>
+  scan(token: string): Promise<Scanned>
+  answer(token: string, mine: boolean): Promise<AccountView>
+  addCar(plate: string, category: string): Promise<AccountView>
+  removeCar(plate: string): Promise<AccountView>
+  removeAccount(): Promise<void>
+
+  myPlans(): Promise<Plans>
+  book(plate: string, at: number, hours: number): Promise<Plans>
+  cancel(id: string): Promise<Plans>
+  buy(plate: string, plan: string, design: Design): Promise<Plans>
+  design(id: string, design: Design): Promise<Plans>
+
+  /** Test copy only: a sample slip instead of the camera, and a car that drives in. */
+  sample?: { token(): string; arrive(): void; fill(): void; reset(): void }
+}
+export const tokenIn = (text: string) => /(?:#\/t\/|^)([a-f0-9]{32})$/.exec(text.trim())?.[1]

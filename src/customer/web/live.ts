@@ -1,0 +1,63 @@
+// The real website: the parking server for everything, Supabase for the Google and Apple sign-in.
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { DB } from '../../engine'
+import type { AccountView, SiteInfo } from '../account'
+import type { Api, Provider, Scanned } from './data'
+
+const url = String(import.meta.env.VITE_PARKING_API ?? '').replace(/\/$/, ''), key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '')
+const STORE = 'parker-customer-login' // its own name: a gate or Owner sign-in in the same browser is never touched
+let client: Promise<SupabaseClient> | undefined
+const auth = () => client ??= import('@supabase/supabase-js').then(m => m.createClient(new URL(url).origin, key, { auth: { storageKey: STORE, flowType: 'pkce' } }))
+const known = () => { try { return Boolean(localStorage.getItem(STORE)) || new URLSearchParams(location.search).has('code') } catch { return false } }
+
+async function call<T>(action: string, args: unknown[] = [], mine = false): Promise<{ result: T; db?: DB }> {
+  const token = mine ? (await (await auth()).auth.getSession()).data.session?.access_token : undefined
+  if (mine && !token) throw new Error('Login again to continue.')
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify({ action, args }), signal: AbortSignal.timeout(20000) })
+    .catch(() => { throw new Error('No connection. Check your internet and try again.') })
+  const data = await r.json().catch(() => ({ error: 'The parking server did not answer. Try again.' }))
+  if (!r.ok) throw new Error(data.error ?? 'The parking server did not answer. Try again.')
+  return data
+}
+const mine = async (action: string, ...args: unknown[]) => (await call<{ account: AccountView }>(action, args, true)).result.account
+const later = () => Promise.reject(new Error('This is not open yet.'))
+
+export const api: Api = {
+  extras: false, plans: [],
+  info: async () => (await call<SiteInfo>('siteInfo')).result,
+  slip: async token => (await call('customer', [token])).db!,
+  rate: async (token, score) => (await call('customerRate', [token, score, null])).db!,
+  complain: async (token, input, photos) => { const r = await call<{ id: string }>('customerComplaint', [token, input, photos]); return { id: r.result.id, db: r.db! } },
+  write: async (token, id, text) => (await call('customerMessage', [token, id, text])).db!,
+  find: async (no, mobile) => (await call<{ token: string }>('findComplaint', [no, mobile])).result.token,
+
+  // Supabase says which sign-ins the owner has switched on, so a button shows only when it works.
+  providers: async () => {
+    const s = await fetch(new URL(url).origin + '/auth/v1/settings', { headers: { apikey: key } }).then(r => r.json()) as { external?: Record<string, boolean> }
+    return (['google', 'apple'] as Provider[]).filter(p => s.external?.[p])
+  },
+  login: async provider => {
+    const { error } = await (await auth()).auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname, ...(provider === 'google' ? { queryParams: { prompt: 'select_account' } } : {}) } })
+    if (error) throw new Error('Login did not open. Try again.')
+    await new Promise(() => {}) // the page is leaving for Google or Apple
+  },
+  logout: async () => { await (await auth()).auth.signOut({ scope: 'local' }) },
+  onPerson: f => {
+    if (!known()) { f(null); return () => {} }
+    let off = () => {}, gone = false
+    void auth().then(c => {
+      const { data } = c.auth.onAuthStateChange((_e, s) => { const m = s?.user.user_metadata as { full_name?: string; name?: string } | undefined; f(s ? { name: m?.full_name ?? m?.name ?? '' } : null) })
+      off = () => data.subscription.unsubscribe(); if (gone) off()
+    }).catch(() => f(null))
+    return () => { gone = true; off() }
+  },
+
+  account: () => mine('myAccount'),
+  scan: async token => (await call<Scanned>('myScan', [token], true)).result,
+  answer: (token, yes) => mine('myAnswer', token, yes),
+  addCar: (plate, category) => mine('myAddCar', plate, category),
+  removeCar: plate => mine('myRemoveCar', plate),
+  removeAccount: async () => { await call('myDelete', [], true); await (await auth()).auth.signOut({ scope: 'local' }) },
+
+  myPlans: () => Promise.resolve({ bookings: [], passes: [] }), book: later, cancel: later, buy: later, design: later,
+}

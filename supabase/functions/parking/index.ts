@@ -8,6 +8,7 @@ import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
 import { anyTicketId } from '../../../src/numbers.ts'
 import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-sync.ts'
+import * as account from '../../../src/customer/account.ts'
 import { closeCash } from '../../../src/closing.ts'
 import * as care from '../../../src/complaints.ts'
 import { buildReport, issueReport, REPORTS, sha256, toCsv, validDay, verifyReport, type ReportType } from '../../../src/reports.ts'
@@ -64,10 +65,16 @@ async function hashCode(value: string) {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))))
 }
 
+/** All sign-ins, page by page: customers of the website sign in too, so the Owner may not be on the first page. */
 async function authUsers() {
-  const response = await authRequest('admin/users?per_page=1000')
-  if (!response.ok) throw new Error('Could not read parking accounts.')
-  return (await response.json() as { users: AuthUser[] }).users
+  const all: AuthUser[] = []
+  for (let page = 1; ; page++) {
+    const response = await authRequest('admin/users?per_page=1000&page=' + page)
+    if (!response.ok) throw new Error('Could not read parking accounts.')
+    const { users } = await response.json() as { users: AuthUser[] }
+    all.push(...users)
+    if (users.length < 1000) return all
+  }
 }
 
 function verifiedSessionId(token: string) {
@@ -677,6 +684,72 @@ async function tidyComplaints() {
   }
 }
 
+// ---------- customer website: people signed in with Google or Apple (rules in src/customer/account.ts) ----------
+type CarRow = { plate: string; category: string; state: account.CarState; since: string }
+async function customerRows(user: string): Promise<account.Rows> {
+  const [cars, saved] = await Promise.all([
+    database<CarRow[]>('customer_cars?select=plate,category,state,since&order=since.asc&user_id=eq.' + user),
+    database<Array<{ token: string; saved_at: string }>>('customer_receipts?select=token,saved_at&order=saved_at.desc&limit=200&user_id=eq.' + user),
+  ])
+  return { cars: cars.map(c => ({ ...c, since: Date.parse(c.since) })), saved: saved.map(s => ({ token: s.token, at: Date.parse(s.saved_at) })) }
+}
+/** Tickets of this account that the nightly trim has moved out of the live records. */
+async function customerHistory(db: parking.DB, rows: account.Rows) {
+  if (!db.archivedBefore) return []
+  const live = new Set(db.tickets.map(t => t.token)), path = 'parking_ticket_history?select=data&order=entry_at.desc&limit=100&'
+  const tokens = rows.saved.map(s => s.token).filter(t => !live.has(t)), cars = rows.cars.filter(c => c.state === 'mine' && c.since < db.archivedBefore!)
+  const parts = await Promise.all([
+    ...(tokens.length ? [database<Array<{ data: parking.Ticket }>>(path + 'token=in.(' + tokens.slice(0, 100).join(',') + ')')] : []),
+    ...cars.map(c => database<Array<{ data: parking.Ticket }>>(path + 'plate=eq.' + c.plate + '&entry_at=gte.' + new Date(c.since).toISOString())),
+  ])
+  return parts.flat().map(r => r.data)
+}
+async function customerAccount(request: Request, action: string, args: unknown[]) {
+  const bearer = request.headers.get('Authorization') ?? ''
+  const signedIn = bearer.startsWith('Bearer ') ? await authRequest('user', {}, bearer.slice(7)) : undefined
+  if (!signedIn?.ok) return reply({ error: 'Login again to continue.' }, 401)
+  const person = await signedIn.json() as AuthUser
+  if (!/^[0-9a-f-]{36}$/.test(person.id)) return reply({ error: 'Login again to continue.' }, 401)
+  // Owner and POS sign-ins stay out of the customer website, so they can never be deleted from it.
+  if (person.app_metadata?.parking_role) return reply({ error: 'This login is for the parking office. Use your own Google or Apple login here.' }, 403)
+  if (action === 'myDelete') {
+    const gone = await authRequest('admin/users/' + person.id, { method: 'DELETE' })
+    return gone.ok ? reply({ result: true }) : reply({ error: 'Your account could not be deleted. Try again.' }, 502)
+  }
+  const now = Date.now(), { db } = await state()
+  let rows = await customerRows(person.id), extra = {}
+  const mine = 'user_id=eq.' + person.id
+  const save = async (next: account.Rows) => {
+    const cars = next.cars.filter(c => !rows.cars.includes(c)), saved = next.saved.filter(s => !rows.saved.includes(s)), upsert = { Prefer: 'resolution=merge-duplicates,return=representation' }
+    if (cars.length) await database('customer_cars?on_conflict=user_id,plate', { method: 'POST', headers: upsert, body: JSON.stringify(cars.map(c => ({ ...c, user_id: person.id, since: new Date(c.since).toISOString() }))) })
+    if (saved.length) await database('customer_receipts?on_conflict=user_id,token', { method: 'POST', headers: upsert, body: JSON.stringify(saved.map(s => ({ user_id: person.id, token: s.token, saved_at: new Date(s.at).toISOString() }))) })
+    for (const c of rows.cars) if (!next.cars.some(n => n.plate === c.plate)) await database('customer_cars?' + mine + '&plate=eq.' + c.plate, { method: 'DELETE', headers: { Prefer: 'return=representation' } })
+    rows = next
+  }
+  const [first, second] = args
+  try {
+    if (action === 'myScan' || action === 'myAnswer') {
+      if (typeof first !== 'string' || !/^[a-f0-9]{32}$/.test(first)) return reply({ error: 'Ticket not found.' }, 404)
+      const ticket = db.tickets.find(t => t.token === first) ?? (await archivedTicket(first).catch(() => undefined))?.ticket
+      if (!ticket) return reply({ error: 'Ticket not found.' }, 404)
+      const kept = account.saveSlip(rows, ticket, now)
+      if (action === 'myScan') { await save(kept.rows); extra = { ask: kept.ask, plate: ticket.plate, category: ticket.category } }
+      else if (typeof second !== 'boolean') return reply({ error: 'Choose yes or no.' }, 400)
+      else await save(account.answerCar(kept.rows, ticket, second, now))
+    } else if (action === 'myAddCar') {
+      if (typeof first !== 'string' || first.length > 20 || !db.categories.some(c => c.id === second && c.active)) return reply({ error: 'Enter the vehicle number and choose its type.' }, 400)
+      await save(account.typeCar(rows, first, second as string, now))
+    } else if (action === 'myRemoveCar') {
+      if (typeof first !== 'string') return reply({ error: 'Choose a car.' }, 400)
+      await save(account.removeCar(rows, first))
+    } else if (action !== 'myAccount') return reply({ error: 'Unknown action.' }, 400)
+  } catch (error) {
+    if (error instanceof account.Problem) return reply({ error: error.message }, 409)
+    throw error
+  }
+  return reply({ result: { ...extra, account: account.accountView(db, rows, now, await customerHistory(db, rows).catch(() => [])) } })
+}
+
 Deno.serve(async request => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
@@ -773,6 +846,8 @@ Deno.serve(async request => {
       if (!args.slice(0, 2).every(v => typeof v === 'string' && v.length <= 40) || args.length !== 2) return reply({ error: 'Enter the complaint number and mobile number.' }, 400)
       return reply({ result: care.findComplaint((await state()).db, args[0] as string, args[1] as string) })
     }
+    if (action === 'siteInfo') return reply({ result: account.siteInfo((await state()).db, Date.now()) })
+    if (/^my[A-Z]/.test(action)) return await customerAccount(request, action, args)
     if (action === 'publicInfo') {
       const { settings } = (await state()).db
       return reply({ result: publicInfo(settings) })

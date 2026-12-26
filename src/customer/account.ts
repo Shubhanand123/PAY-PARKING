@@ -1,0 +1,90 @@
+// What a signed-in customer may see: their vehicles, the receipts of those vehicles and their complaints.
+// Pure rules, no screens and no network: the server and the test copy of the website both use this file.
+//
+// Owner's flow (26 Dec 2026):
+//  * Scanning a slip opens its receipt. When signed in, that receipt is saved.
+//  * The first time a number is scanned we ask once "Is this your car?". Yes: every later visit is saved by itself.
+//    No: only the scanned receipt is kept, and we do not ask again.
+//  * A number can also be typed, for bookings and passes. A typed number NEVER opens receipts: anyone can read a
+//    number plate, so receipts need a slip of that vehicle.
+import { billNow, isSupportedPlateFormat, normPlate, type DB, type Ticket } from '../engine.ts'
+import { customerComplaints, type CustomerComplaint } from '../complaints.ts'
+
+export type CarState = 'typed' | 'mine' | 'not_mine'
+/** since: visits that began from this moment on are saved by themselves (state "mine" only). */
+export type Car = { plate: string; category: string; state: CarState; since: number }
+export type Saved = { token: string; at: number }
+export type Rows = { cars: Car[]; saved: Saved[] }
+
+export type Receipt = { token: string; id: string; plate: string; category: string; entryAt: number; exitAt?: number; status: Ticket['status']; paise: number }
+export type AccountView = { cars: Car[]; receipts: Receipt[]; complaints: (CustomerComplaint & { token: string })[] }
+
+export const MAX_CARS = 10
+const DAY = 86400_000
+/** A slip older than this cannot be used to follow a vehicle's later visits (somebody else's old slip). */
+export const CLAIM_DAYS = 7
+
+export class Problem extends Error {}
+
+export const newRows = (): Rows => ({ cars: [], saved: [] })
+
+/** A slip was scanned: keep its receipt. `ask` stays true until the person has answered for this number. */
+export function saveSlip(rows: Rows, t: Ticket, now: number): { rows: Rows; ask: boolean } {
+  const saved = rows.saved.some(s => s.token === t.token) ? rows.saved : [{ token: t.token, at: now }, ...rows.saved]
+  const known = rows.cars.find(c => c.plate === t.plate)
+  return { rows: { ...rows, saved }, ask: (!known || known.state === 'typed') && canClaim(t, now) }
+}
+export const canClaim = (t: Ticket, now: number) => now - (t.exitAt ?? now) < CLAIM_DAYS * DAY
+
+const put = (rows: Rows, car: Car): Rows => {
+  if (!rows.cars.some(c => c.plate === car.plate) && rows.cars.filter(c => c.state !== 'not_mine').length >= MAX_CARS) throw new Problem(`You can keep ${MAX_CARS} vehicles. Remove one first.`)
+  return { ...rows, cars: [...rows.cars.filter(c => c.plate !== car.plate), car] }
+}
+
+/** The answer to "Is this your car?". The scanned visit itself counts, older ones never do. */
+export function answerCar(rows: Rows, t: Ticket, mine: boolean, now: number): Rows {
+  if (mine && !canClaim(t, now)) throw new Problem('This slip is too old to add the car. Scan the slip from your next visit.')
+  const old = rows.cars.find(c => c.plate === t.plate)
+  if (mine && old?.state === 'mine') return rows
+  return put(rows, { plate: t.plate, category: t.category, state: mine ? 'mine' : 'not_mine', since: t.entryAt })
+}
+
+export function typeCar(rows: Rows, input: string, category: string, now: number): Rows {
+  const plate = normPlate(input)
+  if (!isSupportedPlateFormat(plate)) throw new Problem('Check the number. It looks like GA 07 AB 1234.')
+  const old = rows.cars.find(c => c.plate === plate)
+  if (old && old.state !== 'not_mine') throw new Problem('This car is already added.')
+  return put(rows, { plate, category, state: 'typed', since: now })
+}
+
+export const removeCar = (rows: Rows, plate: string): Rows => ({ ...rows, cars: rows.cars.filter(c => c.plate !== plate) })
+
+/** May this person see this ticket? Only a slip they scanned, or a visit of their own car since they added it. */
+export const canSee = (rows: Rows, t: Ticket) => rows.saved.some(s => s.token === t.token)
+  || rows.cars.some(c => c.state === 'mine' && c.plate === t.plate && t.entryAt >= c.since)
+
+/** `old`: tickets no longer in the live records (permanent history). The live copy of a ticket always wins. */
+export function accountView(db: DB, rows: Rows, now: number, old: Ticket[] = []): AccountView {
+  const byToken = new Map([...old, ...db.tickets].filter(t => canSee(rows, t)).map(t => [t.token, t]))
+  const tickets = [...byToken.values()].sort((a, b) => b.entryAt - a.entryAt).slice(0, 100)
+  return {
+    cars: rows.cars.filter(c => c.state !== 'not_mine'),
+    receipts: tickets.map(t => ({
+      token: t.token, id: t.id, plate: t.plate, category: t.category, entryAt: t.entryAt, status: t.status,
+      ...(t.exitAt ? { exitAt: t.exitAt } : {}), paise: t.status === 'inside' && db.tariffs.some(x => x.id === t.tariffId) ? billNow(db, t, now).duePaise : t.totalPaise ?? 0,
+    })),
+    complaints: tickets.flatMap(t => customerComplaints(db, t).map(c => ({ ...c, token: t.token }))).sort((a, b) => b.at - a.at),
+  }
+}
+
+/** What anybody may see without a slip: the name, how to reach the office, and today's rates. */
+export type SiteInfo = {
+  siteName: string; address: string; phone: string; graceMin: number
+  rates: { id: string; name: string; firstHours: number; firstPaise: number; perHourPaise: number; capPaise: number }[]
+}
+export function siteInfo(db: DB, now: number): SiteInfo {
+  const { siteName, address, phone } = db.settings
+  const tariff = [...db.tariffs].filter(t => t.createdAt <= now).sort((a, b) => b.version - a.version)[0] ?? db.tariffs[0]
+  return { siteName, address, phone, graceMin: tariff.graceMin,
+    rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })) }
+}

@@ -8,6 +8,15 @@ Work branch: `claude/receipts`. Live site = branch `codex/pay-parking-live` (Clo
 - App 3.9 (update button), website with occupancy ring + Daily Summary, Scanned/Typed labels, scan pictures saved.
 - Supabase project `uovkdgrloqenejnskeer` (Mumbai), Edge Function `parking` v7 (stub importing commit 61cdbe4).
 
+## Customer website (27 Dec 2026, branch `claude/project-thread-p2fn5s`, NOT live)
+- Code: `src/customer/web/` (computer = `Floor.tsx`, phone up to 700 px = `Phone.tsx`), rules `src/customer/account.ts`. `live.ts` talks to the server, `demo.ts` is sample data with no server. A website of its own, apart from the gate and Owner app.
+- Builds: `npm run build:site` → `dist-site/` (real). Test page: `SINGLEFILE=1 CUSTOMER_PREVIEW=site npx vite build --mode demo` → `dist-customer/site.html`.
+- Works against the server once deployed: slip scan (camera or photo), bill and Razorpay payment, Google/Apple login (a button shows only when that provider is on in Supabase), "Is this your car?", saved receipts, complaints. Someone's car coming in shows only while the site is open; no push messages yet.
+- **Booking and passes are sample only** (`extras: false` in `live.ts` hides them). Still needed: server storage, payment, and the check on the POS/ANPR. Prices are samples.
+- Pass: `pass3d.ts` (three.js, loaded only when a pass shows). Owner's choice: 8 designs, `tyre` is the main one, turned by hand, design changed with a separate button. Vehicle models: `mockups/render/glb.py` then `pack.py`.
+- A typed number never opens receipts; following a car needs a slip at most 7 days old (`CLAIM_DAYS`). Someone holding another person's fresh slip could still add that car.
+- Go live: migration `202612270001_customer_accounts.sql` → Edge Function → Google/Apple in Supabase with the site address in Redirect URLs → publish `dist-site` on the new domain. The slip QR address (`ticketUrl`) also has to move to that domain.
+
 ## Built, not live (test only)
 - APK 3.12 release (new YOLOX finder + 4-corner straightening, auto focus, auto light). 3.13/3.14 ideas (multi-frame vote, night brightening) exist as debug builds from another session.
 - Step 1 SKC numbers: `src/numbers.ts` (SKC-GA1-YYMM-NNNNN-C, receipts SKC-R-YYMM-NNNNNN), tests `tests/numbers.test.ts`.
