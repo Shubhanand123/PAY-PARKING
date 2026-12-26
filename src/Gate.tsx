@@ -502,7 +502,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
       label.startsWith('First') ? `${cat?.name} · rates v${tv.version}, fixed at entry`
         : label.includes('extra hour') ? `Every started hour after ${rate.firstHours}h`
           : label.includes('grace') ? `Left within ${tv.graceMin} minutes`
-            : label.includes('full day') ? (rate.capPaise ? 'Each full day is charged at the 24-hour maximum' : 'Each full 24 hours at the normal rates')
+            : label.includes('full day') ? 'Each full day is charged at the 24-hour maximum'
               : label.startsWith('Daily cap') ? `Never more than ${rupees(rate.capPaise)} per 24 hours`
                 : label.startsWith('Free vehicle') ? 'On the owner\'s free list'
                   : label === 'Paid at entry' ? 'Paid when the vehicle came in'
@@ -756,7 +756,7 @@ export function TimeStrip({ from, to, live }: { from: number; to: number; live: 
 function SlabBar({ from, to, firstHours, firstPaise, perHourPaise, total }: { from: number; to: number; firstHours: number; firstPaise: number; perHourPaise: number; total: number }) {
   const minutes = Math.max(0, Math.floor((to - from) / 60000)) // whole minutes, like the bill
   const extra = Math.max(0, Math.ceil(minutes / 60) - firstHours)
-  // Longer than a day, or at the daily maximum: the hours alone don't add up to the bill, so show the total instead.
+  // At or past the daily maximum: the hours alone don't add up to the bill, so show the total instead.
   const plain = firstPaise + extra * perHourPaise === total
   const span = Math.max(minutes, firstHours * 60)
   const first = Math.min(minutes, firstHours * 60) / span

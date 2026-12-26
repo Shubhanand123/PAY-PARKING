@@ -48,9 +48,9 @@ test('cash after closing the old QR collects the full amount', () => {
   assert.equal(paid.receipt!.totalPaise, 7000)
 })
 
-test('every minute of the first 24 hours: free time, first 4 h, then each started hour', () => {
+test('every minute of 3 days: free time, first 4 h once, then each started hour', () => {
   const rate = { firstHours: 4, firstPaise: 1000, perHourPaise: 500, capPaise: 0 }
-  for (let m = 0; m < 24 * 60; m++) {
+  for (let m = 0; m <= 72 * 60; m++) {
     let due = m <= 2 ? 0 : 1000
     for (let from = 4 * 60; from < m; from += 60) due += 500 // a new hour starts one minute after 4:00, 5:00, ...
     assert.equal(charge(m, rate, 2).total, due, `${m} min`)
@@ -63,4 +63,11 @@ test('the stay shown on screen is the stay that is billed, to the second', () =>
     assert.equal(dur(seconds * 1000), shown)
     assert.equal(billNow(db, ticket, ticket.entryAt + seconds * 1000).duePaise, due, shown)
   }
+})
+
+test('after 24 hours the hourly charge goes on; a daily maximum still counts per 24 hours', () => {
+  const rate = { firstHours: 4, firstPaise: 1000, perHourPaise: 500, capPaise: 0 }
+  for (const [h, rupees] of [[24, 110], [25, 115], [28, 130], [48, 230]]) assert.equal(charge(h * 60, rate, 2).total, rupees * 100, `${h} h`)
+  const capped = { ...rate, capPaise: 8000 }
+  for (const [h, rupees] of [[20, 80], [24, 80], [25, 90], [48, 160]]) assert.equal(charge(h * 60, capped, 2).total, rupees * 100, `${h} h capped`)
 })
