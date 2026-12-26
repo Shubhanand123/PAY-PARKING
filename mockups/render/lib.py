@@ -147,4 +147,4 @@ def area(loc,target,size,e,col=(1,1,1)):
 def world(col,e=1):
     w=bpy.data.worlds.new('w'); bpy.context.scene.world=w; w.use_nodes=True; b=w.node_tree.nodes['Background']; b.inputs[0].default_value=hexc(col); b.inputs[1].default_value=e
 def render(path,w,h,q=1,samples=96,transparent=False):
-    s=bpy.context.scene; s.render.resolution_x=int(w*q); s.render.resolution_y=int(h*q); s.cycles.samples=30 if q>=.8 else 20; s.cycles.adaptive_threshold=.03; s.render.film_transparent=transparent; s.render.image_settings.file_format='PNG'; s.render.image_settings.color_mode='RGBA' if transparent else 'RGB'; s.render.filepath=path; bpy.ops.render.render(write_still=True)
+    s=bpy.context.scene; s.render.resolution_x=int(w*q); s.render.resolution_y=int(h*q); s.cycles.samples=min(samples,30 if q>=.8 else 20); s.cycles.adaptive_threshold=.03; s.render.film_transparent=transparent; s.render.image_settings.file_format='PNG'; s.render.image_settings.color_mode='RGBA' if transparent else 'RGB'; s.render.filepath=path; bpy.ops.render.render(write_still=True)

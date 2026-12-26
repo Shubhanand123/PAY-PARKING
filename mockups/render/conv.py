@@ -15,3 +15,11 @@ D='/home/claude/pay-parking/mockups/first-page/img/'
 for f in ['s1','s2','s3','s4','s5','s1p','s2p','s4p']:
     if os.path.exists(f+'.png'):
         a=grade(f,Image.open(f+'.png')); a.save(D+f+'.webp',quality=86,method=5); print(f,a.size,os.path.getsize(D+f+'.webp')//1024)
+import glob
+for f in glob.glob('v_*.png'):
+    a=Image.open(f); a=a.resize((640,round(640*a.height/a.width)),Image.LANCZOS)
+    for d in (D,D.replace('first-page','passes')):
+        if 'passes' in d and f!='v_van.png': continue
+        a.save(d+f[:-4]+'.webp',quality=86,method=5)
+P=D.replace('first-page','passes')
+for f in glob.glob('pv/*.png'): Image.open(f).save(P+os.path.basename(f)[:-4]+'.webp',quality=82,method=5)

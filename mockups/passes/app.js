@@ -1,0 +1,31 @@
+const L = [
+  ['bay', 'Your own bay', 'Your vehicle stands in its own PARKER bay with its number painted in front. It matches the parking floor page, and the picture changes with the vehicle: car, bike, auto or bus.', 'Phone and windscreen sticker', '#dce7fd', '#10205a', '46%'],
+  ['tag', 'Mirror tag', 'The last day is the biggest thing on it, so the guard reads it from outside the car. Each month can have its own colour, so an old tag is seen at once.', 'Hangs on the mirror', '#ffd9b8', '#10205a', '40%'],
+  ['card', 'PARKER card', 'A metal-look card for the wallet. The QR is on the back, so the front stays clean.', 'Phone and wallet', '#e9edf5', '#10205a', '50%'],
+  ['tyre', 'Tyre key tag', 'The PARKER tyre as a real rubber tag. It stays with the key, and it works well for bikes and scooters because they have no mirror or windscreen for a tag.', 'Goes on the key ring', '#f97316', '#0b1640', '48%'],
+  ['plate', 'Number plate', 'Your number in raised letters, like a small plate. The strip below says till when it is good.', 'Dashboard, or a gift for yearly passes', '#1b46b8', '#fff', '100%'],
+]
+const N_FRAMES = 24, page = document.getElementById('page')
+page.innerHTML = L.map(([k, t, p, use, bg, fg, w], i) => `<section id="p${i + 1}" style="--bg:${bg};--fg:${fg};--w:${w}"><div class="turn" data-k="${k}"><canvas width="560" height="560" role="img" aria-label="3D model of the ${t} pass"></canvas><button>Turn it around</button></div>
+  <div class="txt"><h2>${i + 1}. ${t}</h2><p>${p}</p><ul class="tick"><li>${use}</li></ul><div class="flat${k === 'plate' ? ' col' : ''}">${k === 'tyre' ? `<div class="tyrer">${face(k)}</div>` : face(k)}${FACES[k][2] && k !== 'plate' ? (k === 'tyre' ? `<div class="tyrer">${face(k, 1)}</div>` : face(k, 1)) : ''}</div></div></section>`).join('')
+document.getElementById('pick').innerHTML = L.map((l, i) => `<a href="#p${i + 1}" aria-label="Pass ${i + 1}: ${l[1]}">${i + 1}</a>`).join('')
+
+// 3D: 24 pictures of the real model, all round. Drag, press the button, or use the arrow keys.
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches
+document.querySelectorAll('.turn').forEach(el => {
+  const k = el.dataset.k, cv = el.querySelector('canvas'), g = cv.getContext('2d'), im = []; let a = 1, raf = 0, near = false
+  const draw = () => { const i = ((Math.round(a) % N_FRAMES) + N_FRAMES) % N_FRAMES, m = im[i]; if (m && m.complete && m.naturalWidth) { g.clearRect(0, 0, 560, 560); g.drawImage(m, 0, 0) } }
+  const load = i => { if (!im[i]) { im[i] = new Image(); im[i].onload = draw; im[i].src = `img/${k}_${String(i).padStart(2, '0')}.webp` } }
+  const all = () => { for (let i = 0; i < N_FRAMES; i++) load(i) }
+  const spin = (by, ms) => { cancelAnimationFrame(raf); if (still) { a += by; return draw() } const s = a, t0 = performance.now(), f = t => { const p = Math.min(1, (t - t0) / ms); a = s + by * (p < .5 ? 2 * p * p : 1 - (2 - 2 * p) ** 2 / 2); draw(); if (p < 1) raf = requestAnimationFrame(f) }; raf = requestAnimationFrame(f) }
+  load(1)
+  new IntersectionObserver(e => { if (e[0].isIntersecting && !near) { near = true; all() } }, { rootMargin: '300px' }).observe(el)
+  let x = null
+  el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; cancelAnimationFrame(raf); x = [e.clientX, a]; el.setPointerCapture(e.pointerId) })
+  el.addEventListener('pointermove', e => { if (x) { a = x[1] + (e.clientX - x[0]) / el.clientWidth * N_FRAMES; draw() } })
+  for (const n of ['pointerup', 'pointercancel']) el.addEventListener(n, () => { x = null })
+  el.querySelector('button').addEventListener('click', () => { all(); spin(N_FRAMES / 2, 1100) })
+  el.querySelector('button').addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { all(); a += d; draw() } })
+})
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) document.querySelectorAll('#pick a').forEach(a => a.getAttribute('href') === '#' + e.target.id ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')) }), { rootMargin: '-45% 0px -50% 0px' })
+document.querySelectorAll('section').forEach(s => io.observe(s))
