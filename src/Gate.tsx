@@ -11,7 +11,7 @@ import { nativeApp, PlateReader, testBuild } from './native'
 import { cancelTicket, createEntry, logLookup, markPrinted, recordExit, takeCash } from './actions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  activeTariff, billFor, billNow, charge, gateQrOutdated, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
+  activeTariff, billFor, billNow, charge, gateQrExpired, gateQrOutdated, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
   isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
 } from './engine'
 import { printSlip } from './print'
@@ -502,7 +502,7 @@ export function Exit({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m: 
       label.startsWith('First') ? `${cat?.name} · rates v${tv.version}, fixed at entry`
         : label.includes('extra hour') ? `Every started hour after ${rate.firstHours}h`
           : label.includes('grace') ? `Left within ${tv.graceMin} minutes`
-            : label.includes('full day') ? (rate.capPaise ? 'Each full day is charged at the 24-hour maximum' : 'Each full 24 hours at the normal rates')
+            : label.includes('full day') ? 'Each full day is charged at the 24-hour maximum'
               : label.startsWith('Daily cap') ? `Never more than ${rupees(rate.capPaise)} per 24 hours`
                 : label.startsWith('Free vehicle') ? 'On the owner\'s free list'
                   : label === 'Paid at entry' ? 'Paid when the vehicle came in'
@@ -647,7 +647,9 @@ function TicketQR({ token }: { token: string }) {
 
 export function Customer({ db, token }: { db: DB; token: string }) {
   const now = useNow(30000)
-  const t = db.tickets.find(x => x.token === token)
+  const found = db.tickets.find(x => x.token === token)
+  // An expired gate QR no longer counts: show today's amount and let the customer pay here (the server closes the old QR).
+  const t = found && gateQrExpired(found, now) ? { ...found, onlineCheckout: undefined } : found
   if (!t) return <div className="cp-card cp-center"><h2>Ticket not found</h2><p className="muted">Please ask the attendant at the gate.</p></div>
   const tv = db.tariffs.find(x => x.id === t.tariffId)!
   const r = tv.rates[t.category]
@@ -756,7 +758,7 @@ export function TimeStrip({ from, to, live }: { from: number; to: number; live: 
 function SlabBar({ from, to, firstHours, firstPaise, perHourPaise, total }: { from: number; to: number; firstHours: number; firstPaise: number; perHourPaise: number; total: number }) {
   const minutes = Math.max(0, Math.floor((to - from) / 60000)) // whole minutes, like the bill
   const extra = Math.max(0, Math.ceil(minutes / 60) - firstHours)
-  // Longer than a day, or at the daily maximum: the hours alone don't add up to the bill, so show the total instead.
+  // At or past the daily maximum: the hours alone don't add up to the bill, so show the total instead.
   const plain = firstPaise + extra * perHourPaise === total
   const span = Math.max(minutes, firstHours * 60)
   const first = Math.min(minutes, firstHours * 60) / span

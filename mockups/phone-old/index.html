@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PARKER phone, the 2 earlier designs</title>
+<meta name="claude:search" content="The two earlier phone layouts of the PARKER parking website, side by side: A with a box grid under the floor picture, B like an app with a Scan bar at the bottom. Both work, with sample data.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@font-face{font-family:Jakarta;src:url(a/jakarta.woff2) format("woff2");font-weight:200 800}
+*{box-sizing:border-box;margin:0}body{font:700 16px/1.4 Jakarta,system-ui,sans-serif;background:#dfe6f7;color:#10205a}
+main{display:flex;justify-content:center;gap:56px;padding:20px 20px 28px}h2{font-size:18px;font-weight:800;margin-bottom:12px}
+iframe{display:block;border:0;width:390px;height:max(560px,calc(100dvh - 86px));border-radius:34px;box-shadow:0 0 0 7px #0b1640;background:#1b4ac2}
+nav{display:none}button{font:inherit;color:inherit;border:0;background:none;min-height:44px;border-radius:99px;cursor:pointer}button:focus-visible{outline:3px solid #f97316}
+@media(max-width:860px){body{height:100dvh;display:flex;flex-direction:column;overflow:hidden}nav{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px 8px;background:#fff}button[aria-pressed=true]{background:#10205a;color:#fff}main{flex:1;padding:0;min-height:0}section{width:100%}h2,section[hidden]{display:none}iframe{width:100%;height:100%;border-radius:0;box-shadow:none}}
+@media(min-width:861px){section[hidden]{display:block}}
+</style>
+</head>
+<body>
+<nav aria-label="Choose a design"><button data-k="a" aria-pressed="true">A. Boxes</button><button data-k="b" aria-pressed="false">B. Like an app</button></nav>
+<main><section id="a"><h2>A. Boxes under the picture</h2><iframe src="a/index.html" title="Phone design A, boxes under the picture"></iframe></section><section id="b" hidden><h2>B. Like an app, Scan bar at the bottom</h2><iframe src="b/index.html" title="Phone design B, like an app"></iframe></section></main>
+<script>
+{ const pick = k => { document.querySelectorAll('section').forEach(s => { s.hidden = s.id !== k }); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k)) }
+document.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => pick(b.dataset.k))) }
+</script>
+</body>
+</html>

@@ -34,3 +34,15 @@ test('a vehicle already inside elsewhere is flagged, and its offline cash goes t
   assert.match(issue ?? '', /already inside as T-A2-0001/)
   assert.equal(map['T-B3-0001'], 'T-A2-0001')
 })
+
+test('server check of offline records: real ones pass (a time in ms is not refused), broken ones get a reason', async () => {
+  const { offlineOpProblem } = await import('../src/offline-sync.ts')
+  const now = Date.now()
+  const entry = { opId: '803d62e08c9abc58eda3bd4b', kind: 'entry', at: now - 3600_000, staffId: 'ravi', ticketId: 'T-P9-0001', token: '6012b6bafd0cb8e6dbfc6c52f7dc2e1a', plate: 'GA05F7926', category: 'car', device: 'P9' }
+  assert.equal(offlineOpProblem(entry, now), undefined)
+  assert.equal(offlineOpProblem({ opId: '1e338b87454c16ac185fc9d2', kind: 'print', at: now, staffId: 'ravi', ticketId: 'T-P9-0001', what: 'slip' }, now), undefined)
+  assert.equal(offlineOpProblem({ opId: 'cash00000001', kind: 'cash', at: now, staffId: 'sunil', ticketId: 'SKC-GA1-2611-00142-7', paise: 4000 }, now), undefined)
+  assert.match(offlineOpProblem({ ...entry, at: now - 15 * 86400_000 }, now)!, /older than 14 days/)
+  assert.equal(offlineOpProblem({ ...entry, at: 1234 }, now), 'no time')
+  assert.equal(offlineOpProblem({ ...entry, token: 'x' }, now), 'entry details incomplete')
+})

@@ -1,16 +1,16 @@
 // Public pages: privacy policy (DPDP Act 2023), parking terms, and the report check (#/verify/CODE).
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { fmtDT } from './engine'
-import { RETENTION_DAYS } from './complaints'
+import { RETENTION_DAYS, normComplaintNo, validMobile } from './complaints'
 import { readCheckCode, type VerifiedReport } from './reports'
-import { publicInfo, verifyReport, type PublicInfo } from './care-api'
+import { findComplaint, publicInfo, verifyReport, type PublicInfo } from './care-api'
 import './care.css'
 
 export function PublicPage({ route }: { route: string }) {
   const [info, setInfo] = useState<PublicInfo>()
   const [error, setError] = useState('')
   useEffect(() => { publicInfo().then(setInfo).catch(e => setError((e as Error).message)) }, [])
-  const page = route === 'privacy' ? 'privacy' : route === 'terms' ? 'terms' : 'verify'
+  const page = route === 'privacy' ? 'privacy' : route === 'terms' ? 'terms' : route.startsWith('complaint') ? 'complaint' : 'verify'
   return (
     <div className="screen legal">
       <header className="cp-head"><img className="parker-logo" src="parker-logo.png" alt="PARKER" /><div><b>{info?.operator ?? 'Parking'}</b><small>{info?.siteName}</small></div></header>
@@ -19,7 +19,8 @@ export function PublicPage({ route }: { route: string }) {
         {page === 'privacy' && <Privacy s={info} />}
         {page === 'terms' && <Terms s={info} />}
         {page === 'verify' && <Verify initial={route.slice('verify/'.length)} />}
-        <nav className="legal-nav"><a href="#/privacy">Privacy policy</a> · <a href="#/terms">Parking terms</a> · <a href="#/verify">Check a report</a></nav>
+        {page === 'complaint' && <ComplaintStatus initial={route.slice('complaint/'.length)} phone={info?.phone} />}
+        <nav className="legal-nav"><a href="#/complaint">Complaint status</a> · <a href="#/privacy">Privacy policy</a> · <a href="#/terms">Parking terms</a> · <a href="#/verify">Check a report</a></nav>
       </main>
     </div>
   )
@@ -47,7 +48,7 @@ function Privacy({ s }: { s?: PublicInfo }) {
         <li><b>Payments</b>: amount, time, receipt number, and for online payments the Razorpay payment id. Card and UPI details are handled by Razorpay; we never see or keep them.</li>
         <li><b>Number-plate picture</b> taken by the gate camera when you come in: to read the vehicle number and to improve the reader. Deleted after 30 days.</li>
         <li><b>Complaints</b>: your name, mobile number, message and any photos you add. Used only to look into and answer your complaint (we may call or WhatsApp you on that number). Deleted, with the photos, {RETENTION_DAYS} days after the complaint is closed.</li>
-        <li><b>Rating</b> (smiley) you give on the ticket page. It is not linked to your name.</li>
+        <li><b>Feedback</b> you give on the ticket page: the smiley and anything you write with it. We do not ask your name or number for it. It is kept with your ticket for one year.</li>
       </ul>
     </Section>
     <Section h="Who sees it">
@@ -57,7 +58,7 @@ function Privacy({ s }: { s?: PublicInfo }) {
       <p>You can ask us to show the data we hold about you, correct it, or delete it when it is no longer needed for the purpose or required by law (for example, tax records of payments must be kept). You can withdraw your consent for a complaint at any time; we will then stop using it and delete it. You can also nominate someone to act for you. Write to the grievance officer below; we reply within 7 days. If you are not satisfied, you may complain to the Data Protection Board of India.</p>
     </Section>
     <Section h="Contact"><Officer s={s} /></Section>
-    <p className="tiny muted">Last updated 28 November 2026.</p>
+    <p className="tiny muted">Last updated 26 December 2026.</p>
   </article>
 }
 
@@ -87,10 +88,40 @@ function Terms({ s }: { s?: PublicInfo }) {
       </ul>
     </Section>
     <Section h="Complaints">
-      <p>Scan the QR on your slip or receipt and tap <b>Raise a complaint</b>. You get a complaint number (SKC-C-…) and our reply on the same page. You can also contact the grievance officer:</p>
+      <p>Scan the QR on your slip or receipt and tap <b>Raise a complaint</b>. You get a complaint number (SKC-C-…) and our reply on the same page. Without the slip, <a href="#/complaint">check the status</a> with your complaint number and mobile number. You can also contact the grievance officer:</p>
       <Officer s={s} />
     </Section>
-    <p className="tiny muted">Last updated 28 November 2026.</p>
+    <p className="tiny muted">Last updated 26 December 2026.</p>
+  </article>
+}
+
+/** Customer without the slip: complaint number + mobile opens the ticket page, with the status and our replies. */
+function ComplaintStatus({ initial, phone }: { initial: string; phone?: string }) {
+  const [no, setNo] = useState(() => normComplaintNo(initial) || 'SKC-C-')
+  const [mobile, setMobile] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!normComplaintNo(no)) { setError('A complaint number looks like SKC-C-2612-001.'); return }
+    if (!validMobile(mobile)) { setError('Enter the 10-digit mobile number you gave with the complaint.'); return }
+    setBusy(true); setError('')
+    try { location.hash = '/t/' + (await findComplaint(no, mobile)).token }
+    catch (err) { setError((err as Error).message); setBusy(false) }
+  }
+  return <article className="card legal-doc">
+    <h1>Check complaint status</h1>
+    <p className="muted small">See the status and our reply, or write back to us.</p>
+    <form className="cs-form" onSubmit={e => void submit(e)}>
+      <label className="lbl" htmlFor="cs-no">Complaint number</label>
+      <input id="cs-no" className="field" maxLength={24} value={no} onChange={e => setNo(e.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+      <label className="lbl" htmlFor="cs-mobile">Mobile number given with the complaint</label>
+      <input id="cs-mobile" className="field" inputMode="tel" autoComplete="tel" maxLength={16} value={mobile} onChange={e => setMobile(e.target.value)} placeholder="98xxxxxxxx" />
+      {error && <p className="msg bad" role="alert">{error}</p>}
+      <button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Check status'}</button>
+    </form>
+    <p className="cs-help">Have your slip or receipt? Scan its QR to open the same page.</p>
+    <p className="cs-help">New complaint or feedback? Scan the QR on your slip or receipt{phone ? <>, or call <a href={'tel:' + phone.replace(/[^\d+]/g, '')}>{phone}</a></> : ''}.</p>
   </article>
 }
 

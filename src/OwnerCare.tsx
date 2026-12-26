@@ -7,7 +7,7 @@ import { COMPLAINT_TYPES, SMILEYS, STATUS_LABEL, complaintSummary, RETENTION_DAY
 import { REPORTS, buildReport, toCsv, type IssuedReport, type Report, type ReportType } from './reports'
 import * as api from './care-api'
 import { saveEnd, saveStart } from './done'
-import { Ico, Pill, QR, useNow } from './ui'
+import { Ico, Pill, QR, complaintUrl, useNow } from './ui'
 import './care.css'
 
 type Toast = (message: string, bad?: boolean) => void
@@ -68,6 +68,7 @@ export function Complaints({ db, toast, openId, onTicket }: { db: DB; toast: Toa
         </div>
         {sum.byType.length > 0 && <div className="cx-bars">{sum.byType.map(t => <div key={t.type}><span>{t.label}</span><i style={{ width: Math.max(6, t.n / sum.total * 100) + '%' }} /><b className="num">{t.n}</b></div>)}</div>}
       </div>
+      <Feedback db={db} month={month} onTicket={onTicket} />
       <div className="card toolbar">
         <select className="field small-field" value={st} onChange={e => setSt(e.target.value as typeof st)}>
           <option value="active">New and in progress</option><option value="all">All</option>
@@ -88,6 +89,22 @@ export function Complaints({ db, toast, openId, onTicket }: { db: DB; toast: Toa
     </div>
   )
 }
+/** What customers wrote with their smiley, newest first, for the month picked above. */
+function Feedback({ db, month, onTicket }: { db: DB; month: string; onTicket: (id: string) => void }) {
+  const [all, setAll] = useState(false)
+  const list = useMemo(() => (db.ratings ?? []).filter(r => r.comment && istDay(r.at).startsWith(month)).sort((a, b) => b.at - a.at), [db, month])
+  return (
+    <div className="card">
+      <h2>Written feedback{list.length > 0 && ` · ${list.length}`}</h2>
+      {!list.length && <p className="muted small">No written feedback this month.</p>}
+      {(all ? list : list.slice(0, 5)).map(r => <div key={r.ticketId} className="fb-row">
+        <span className="fb-face" role="img" aria-label={SMILEYS[r.score - 1].label}>{SMILEYS[r.score - 1].face}</span>
+        <div><p>{r.comment}</p><small>{fmtDT(r.at)} · <button className="link" onClick={() => onTicket(r.ticketId)}>{r.ticketId}</button></small></div>
+      </div>)}
+      {!all && list.length > 5 && <button className="btn btn-ghost fit" onClick={() => setAll(true)}>Show all {list.length}</button>}
+    </div>
+  )
+}
 const hours = (h: number) => h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`
 
 function ComplaintDetail({ db, c, toast, onTicket }: { db: DB; c: Complaint; toast: Toast; onTicket: (id: string) => void }) {
@@ -105,7 +122,7 @@ function ComplaintDetail({ db, c, toast, onTicket }: { db: DB; c: Complaint; toa
     setPhoto({ i })
     try { setPhoto({ i, url: await api.complaintPhoto(c, i) }) } catch (e) { setPhoto(undefined); toast(err(e), true) }
   }
-  const wa = `https://wa.me/${plus91(c.mobile).slice(1)}?text=${encodeURIComponent(`Namaste ${c.name}, this is ${db.settings.operator} about your complaint ${c.id}. `)}`
+  const wa = `https://wa.me/${plus91(c.mobile).slice(1)}?text=${encodeURIComponent(`Namaste ${c.name}, this is ${db.settings.operator} about your complaint ${c.id}. See its status and our reply here: ${complaintUrl(c.id)} (enter this mobile number). `)}`
   const thread = [{ at: c.at, from: 'customer' as const, text: c.message }, ...c.messages]
   return (
     <div className="card cx-detail">

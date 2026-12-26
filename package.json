@@ -9,6 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "build:single": "SINGLEFILE=1 tsc -b && SINGLEFILE=1 vite build",
+    "build:customer-preview": "tsc -b && SINGLEFILE=1 CUSTOMER_PREVIEW=customer vite build --mode demo && SINGLEFILE=1 CUSTOMER_PREVIEW=site vite build --mode demo && cp public/parker-logo.png public/skc.svg dist-customer/",
+    "build:site": "tsc -b && SITE=1 vite build && mv dist-site/site.html dist-site/index.html",
     "deploy": "npm run build && wrangler pages deploy dist"
   },
   "dependencies": {
@@ -22,7 +24,8 @@
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.2",
@@ -30,6 +33,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.1.2",
     "oxlint": "^1.90.0",
     "typescript": "~7.0.2",

@@ -220,7 +220,8 @@ export function RazorpayCheckout({ ticketId, token, amount, name, hasOrder, link
     {message && <p className={failed ? 'msg bad' : 'msg info'} role={failed ? 'alert' : 'status'}>{message}</p>}
   </section>
 
-  if (!pos && qr) return <p className="msg info">Scan the UPI QR on the attendant's screen to pay.</p>
+  // From the ticket itself, not remembered: once the attendant closes the gate QR, the Pay button comes back.
+  if (!pos && fromProps) return <p className="msg info">Scan the UPI QR on the attendant's screen to pay.</p>
 
   return <section className="stack razorpay-actions" aria-label="Online payment">
     {pos && !hasOrder && !test

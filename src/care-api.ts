@@ -74,6 +74,9 @@ export const rateVisit = (token: string, score: number, comment?: string) =>
   customerAction('customerRate', [token, score, comment || null], db => care.rateVisit(db, token, score, comment))
 export const customerMessage = (token: string, id: string, text: string) =>
   customerAction('customerMessage', [token, id, text], db => care.customerMessage(db, token, id, text))
+/** Complaint number + mobile → the ticket page's token. */
+export const findComplaint = async (id: string, mobile: string) =>
+  apiEnabled ? (await callParking<{ token: string }>('findComplaint', [id, mobile], '')).result : care.findComplaint(engine.load(), id, mobile)
 /** `photos` are JPEG pictures as base64 (no data: prefix), already made small by shrinkPhoto. */
 export const addComplaint = (token: string, input: care.ComplaintInput, photos: string[]) =>
   customerAction('customerComplaint', [token, input, photos], db => care.addComplaint(db, token, input, photos.map(p => 'data:image/jpeg;base64,' + p)))

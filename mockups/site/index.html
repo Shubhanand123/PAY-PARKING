@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PARKER website, computer and phone</title>
+<meta name="claude:search" content="PARKER parking website mock-up in one page. On a computer it is the blue parking floor seen from above, with a painted bay for each task. On a phone it is the same floor, four bays wide. Before and after login, with sample data.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="phones.css" media="(max-width:700px)">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<div class="pick bar4"><div class="view" role="group" aria-label="Show the page"><button data-view="0">Before login</button><button data-view="1">After login</button></div><small>Sample data, not live</small><div id="pick" hidden></div></div>
+<main id="page"></main>
+<dialog id="dlg"><button class="x" data-close aria-label="Close">×</button><div id="dlgb"></div></dialog>
+<b id="pickname" hidden></b>
+<script>window.SITE = true; window.PHONES = {}</script>
+<script src="app.js"></script>
+<script src="phones.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

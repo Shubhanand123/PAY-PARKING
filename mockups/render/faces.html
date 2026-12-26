@@ -1,0 +1,3 @@
+<!DOCTYPE html><meta charset=utf-8><base href="file:///home/claude/pay-parking/mockups/passes/"><link rel=stylesheet href=faces.css><style>body{background:#8a93a8;display:flex;flex-wrap:wrap;gap:20px;padding:20px;width:1560px;align-items:flex-start}</style><body><script src=faces.js></script><script>
+const W={bay:300,plate:560,card:480,tag:200,tyre:300};for(const k in FACES)for(const b of [0,1]){if(!FACES[k][b+1])continue;const d=document.createElement('div');d.style.cssText=`width:${W[k]}px`;d.id=k+b;d.innerHTML=face(k,b);document.body.append(d)}
+const r=document.createElement('div');r.style.width='300px';r.innerHTML='<div class=tyrer>'+face('tyre')+'</div>';document.body.append(r)</script>

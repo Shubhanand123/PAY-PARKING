@@ -176,7 +176,9 @@ export function charge(minutes: number, rate: Rate, graceMin: number): { lines: 
   if (minutes <= graceMin) return { lines: [{ label: `Within ${graceMin}-min grace`, paise: 0 }], total: 0, hours: 0, inGrace: true }
   const lines: Line[] = []
   let total = 0
-  const days = Math.floor(minutes / (24 * 60))
+  // No daily maximum: the first block is paid once, then every started hour, however long the stay (owner's rule, 26 Dec 2026).
+  // With a daily maximum: each 24 hours is a period of its own, at most the maximum.
+  const days = rate.capPaise ? Math.floor(minutes / (24 * 60)) : 0
   let rest = minutes - days * 24 * 60
   const dayCharge = (mins: number) => {
     if (mins <= 0) return { p: 0, extra: 0 }
@@ -185,8 +187,8 @@ export function charge(minutes: number, rate: Rate, graceMin: number): { lines: 
     return { p: rate.firstPaise + extra * rate.perHourPaise, extra }
   }
   const full = dayCharge(24 * 60)
-  const fullDay = rate.capPaise ? Math.min(full.p, rate.capPaise) : full.p
-  if (days) { lines.push({ label: `${days} × full day (24h${rate.capPaise ? ', capped' : ''})`, paise: days * fullDay }); total += days * fullDay }
+  const fullDay = Math.min(full.p, rate.capPaise)
+  if (days) { lines.push({ label: `${days} × full day (24h, capped)`, paise: days * fullDay }); total += days * fullDay }
   // After whole days, the remaining time is a fresh period with its own cap.
   if (rest > 0) {
     if (days && rest <= graceMin) rest = 0

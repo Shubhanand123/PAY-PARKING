@@ -12,3 +12,5 @@ dist
 !.env.demo
 __pycache__/
 dist-function/
+dist-customer/
+dist-site/
