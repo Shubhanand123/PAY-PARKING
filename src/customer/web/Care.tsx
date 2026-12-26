@@ -7,9 +7,9 @@ import { B, clock, day, Err, plate, stepOf, STEPS, useSite, useTry } from './par
 export const Steps = ({ status }: { status: string }) => { const n = stepOf(status); return <ol className="tl">{['Complaint received', 'We are looking into it', 'Resolved'].map((t, i) => <li key={t} className={(i <= n ? 'ok' : '') + (i === n ? ' now' : '')} aria-current={i === n ? 'step' : undefined}>{t}</li>)}</ol> }
 
 export function Complain({ token }: { token?: string }) {
-  const { api, account, open, login, person } = useSite(), { error, busy, run } = useTry(), [photos, setPhotos] = useState<File[]>([])
+  const { api, account, open, login, person, info } = useSite(), { error, busy, run } = useTry(), [photos, setPhotos] = useState<File[]>([])
   const list = account.receipts.filter(r => Date.now() - r.entryAt < 90 * 864e5), slip = token ?? list[0]?.token
-  if (!slip) return <><h2>Make a complaint</h2><p>Scan the slip of that visit first, so we know which one it is.</p><B a="scan" ic="qr">Scan slip</B>{!person && <><p className="or">or</p><B cls="line" go={() => login('Login to use a saved receipt', { k: 'complain' })}>Login and use a saved receipt</B></>}<button className="lnk" onClick={() => open({ k: 'help' })}>No slip? Call the gate</button></>
+  if (!slip) return <><h2>Make a complaint</h2><p>Scan the slip of that visit first, so we know which one it is.</p><B a="scan" ic="qr">Scan slip</B>{!person && <><p className="or">or</p><B cls="line" go={() => login('Login to use a saved receipt', { k: 'complain' })}>Login and use a saved receipt</B></>}<button className="lnk" onClick={() => open({ k: info?.phone ? 'help' : 'lost' })}>{info?.phone ? 'No slip? Call the gate' : 'No slip?'}</button></>
   const send = (f: FormData) => run(async () => {
     const v = (k: string) => String(f.get(k) ?? ''), at = v('slip') || slip
     const pics = await Promise.all(photos.map(shrinkPhoto)), r = await api.complain(at, { name: v('name'), mobile: v('mobile'), type: v('type'), message: v('message'), consent: f.has('ok') }, pics); open({ k: 'sent', id: r.id })

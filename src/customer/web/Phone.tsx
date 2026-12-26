@@ -36,8 +36,8 @@ function Own() {
 }
 
 export function Phone() {
-  const { person, account, act } = useSite(), now = useNow(30_000), here = person && account.receipts.find(x => x.status === 'inside')
-  return <div className={'d2' + (person ? ' in2' : '')}><section className="top"><header className="hd"><Logo /></header><button className="b gate" onClick={() => act('help')}><Ico n="tel" />Call gate</button>
+  const { person, account, act, info } = useSite(), now = useNow(30_000), here = person && account.receipts.find(x => x.status === 'inside')
+  return <div className={'d2' + (person ? ' in2' : '')}><section className="top"><header className="hd"><Logo /></header>{info?.phone && <button className="b gate" onClick={() => act('help')}><Ico n="tel" />Call gate</button>}
     <div className="ph">{here ? <div className="hero own"><p className="num">{plate(here.plate)}</p><Side c={here.category} /><div><h1>{rs(here.paise)}</h1><p><b>Parked now</b>{long(here.entryAt, now)}<br />since {clock(here.entryAt)}</p></div></div>
       : <div className="hero"><h1>{person ? <>Your<br />parking.</> : <>Park easy.<br />Pay fast.</>}</h1><p>{person ? 'Scan your slip and the bill stays here.' : 'Scan the slip, see the bill. No login.'}</p><img src={img('m1_a.webp')} width="1080" height="900" alt="A PARKER bus, two cars, a scooter and a bike on the blue parking floor" /></div>}
       <div className="sheet">{person ? <Own /> : <Tiles />}</div><Rates />

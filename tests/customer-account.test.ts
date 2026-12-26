@@ -99,5 +99,5 @@ test('server: customer account needs its own login, keeps each person apart, and
   assert.equal((await call('asha', 'myNothing')).status, 400)
   assert.equal((await call('asha', 'myDelete')).status, 200); assert.equal(deleted.length, 1)
   const site = (await call('', 'siteInfo')).body.result
-  assert.ok(site.rates.length > 3); assert.equal(site.tickets, undefined)
+  assert.equal(site.phone, '', 'the sample number is not shown');   assert.ok(site.rates.length > 3); assert.equal(site.tickets, undefined)
 })

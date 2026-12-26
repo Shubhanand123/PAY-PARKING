@@ -20,7 +20,7 @@ function past(from: number, hours: number) {
 }
 function start() {
   db = seed(false); rows = newRows(); plans = { bookings: [], passes: [] }
-  db.settings = { ...db.settings, siteName: 'PARKER', operator: 'Saroj Kumar Chowdhary', address: '', phone: '', gstin: '' }
+  db.settings = { ...db.settings, siteName: 'PARKER', operator: 'Saroj Kumar Chowdhary', address: '', phone: '', gstin: '30ACWPC7465P1ZY' }
   db.categories.push({ id: 'bus', name: 'Bus', icon: 'truck', active: true }); db.tariffs[0].rates.bus = { firstHours: 2, firstPaise: 15000, perHourPaise: 5000, capPaise: 100000 }
   db.tariffs[0].createdAt = 0
   past(Date.now() - 5.2 * DAY, 3.6); past(Date.now() - 2.4 * DAY, 1.5); enter(Date.now() - 140 * 60_000)

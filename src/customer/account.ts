@@ -79,12 +79,13 @@ export function accountView(db: DB, rows: Rows, now: number, old: Ticket[] = [])
 
 /** What anybody may see without a slip: the name, how to reach the office, and today's rates. */
 export type SiteInfo = {
-  siteName: string; address: string; phone: string; graceMin: number
+  siteName: string; address: string; phone: string; operator: string; gstin: string; graceMin: number
   rates: { id: string; name: string; firstHours: number; firstPaise: number; perHourPaise: number; capPaise: number }[]
 }
 export function siteInfo(db: DB, now: number): SiteInfo {
-  const { siteName, address, phone } = db.settings
+  const { siteName, address, operator, gstin } = db.settings
+  const phone = /[1-9]/.test(db.settings.phone.replace(/\D/g, '').replace(/^91/, '')) ? db.settings.phone : '' // the sample number is all zeros
   const tariff = [...db.tariffs].filter(t => t.createdAt <= now).sort((a, b) => b.version - a.version)[0] ?? db.tariffs[0]
-  return { siteName, address, phone, graceMin: tariff.graceMin,
+  return { siteName, address, phone, operator, gstin: gstin ?? '', graceMin: tariff.graceMin,
     rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })) }
 }
