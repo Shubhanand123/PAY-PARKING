@@ -1,3 +1,4 @@
+import { ticketTokenFromQr } from '../src/plate-reading.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { estimateSkew, findRowSplit, locatePlate, type Gray } from '../src/plate-locate.ts'
