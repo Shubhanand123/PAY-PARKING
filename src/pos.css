@@ -621,7 +621,6 @@ a, button, .btn, .cat, input, select, [role=button] { touch-action: manipulation
 
 /* SKC logo on slips and receipts; feedback line on receipts */
 .slip .slip-logo { display: block; height: 34px; width: auto; margin: 2px auto 6px; }
-.slip .slip-feedback { margin-top: 8px; padding: 6px 4px; border: 1.5px dashed currentColor; border-radius: 6px; text-align: center; font-size: .92em; line-height: 1.35; }
 .slip-print .slip-logo { height: 60px !important; }
 
 /* Test APK only (VITE_TEST_BUILD): a bar at the bottom with every screen. Not printed. */
@@ -634,3 +633,9 @@ body:has(.test-bar) { padding-bottom: 56px; }
 /* Razorpay's own QR picture (used when it sends no plain QR text): the whole poster, large enough to scan */
 .q9-code.poster { width: min(100%, 380px); aspect-ratio: auto; flex: none; }
 .q9-code.poster img { width: 100%; height: auto; max-height: 62dvh; image-rendering: auto; }
+/* The website on slips and receipts */
+.slip-web { display: grid; gap: 3px; margin-top: 10px; padding-bottom: 7px; border: 1.5px solid #111; border-radius: 6px; overflow: hidden; text-align: center; font-size: 11px; line-height: 1.4; }
+.slip-web b { padding: 4px 0; background: #111; color: #fff; font-size: 13px; }
+.slip-web span { padding: 0 8px; }
+.slip-print .slip-web { gap: 5px; margin-top: 16px; padding-bottom: 10px; border: 2px solid #000; border-radius: 7px; font-size: 17px !important; color: #000; }
+.slip-print .slip-web b { padding: 7px 0; margin-bottom: 3px; background: #000 !important; color: #fff !important; font-size: 24px; font-weight: 800; }

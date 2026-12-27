@@ -14,7 +14,7 @@ import {
   activeTariff, billFor, billNow, charge, gateQrExpired, gateQrOutdated, istDay, checkPlate, findActiveByPlate, findTicketBySlip, fmtDT, fmtTime, dur,
   isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeTitle, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
 } from './engine'
-import { activePass, bookingFor } from './passes'
+import { activePass, bookingFor, onlineAt } from './passes'
 import { gateSpaces } from './spaces'
 import { printSlip } from './print'
 import { readTicketQuery } from './numbers'
@@ -24,6 +24,23 @@ import { cashCelebrate } from './celebrate'
 import { alreadyInside, ticketCancelled } from './fx'
 
 // ---------- 58 mm parking slip ----------
+/** Top of a slip: the site in big letters, so a slip of one site is not taken for another. Empty lines are left out. */
+const SlipHead = ({ s }: { s: { siteName: string; operator: string; address: string; phone: string; gstin?: string } }) => <>
+  <b className="slip-h">{s.siteName}</b>
+  <div>{s.operator}</div>
+  {s.address && <div className="slip-s">{s.address}</div>}
+  {s.phone && <div className="slip-s">Ph: {s.phone}</div>}
+  {s.gstin && <div className="slip-s">GSTIN: {s.gstin}</div>}
+</>
+/** The website on the slip. It names passes and booking only when this site sells them. */
+function SlipWeb({ db, left }: { db: DB; left?: boolean }) {
+  const { pass, book } = onlineAt(db), offers = [book && 'Book a space before you come', pass && 'Weekly and monthly passes'].filter(Boolean)
+  return <div className="slip-web"><b>parkerparking.com</b>
+    <span>{left ? 'Coming again? Save your car once and' : 'Save your car once and'} its next receipts show up there by themselves.</span>
+    {offers.map(x => <span key={String(x)}>{x}</span>)}
+  </div>
+}
+
 /** The exit receipt exactly as it was saved when the bill was paid. */
 function ReceiptCopy({ db, r, t }: { db: DB; r: Receipt; t: Ticket }) {
   const tv = db.tariffs.find(x => x.id === t.tariffId)
@@ -33,11 +50,7 @@ function ReceiptCopy({ db, r, t }: { db: DB; r: Receipt; t: Ticket }) {
     <div className="slip" aria-label="Receipt">
       <div className="slip-sim">58 mm</div>
       <img className="slip-logo" src="skc.png" alt="SKC" />
-      <b className="slip-h">{r.operator}</b>
-      <div>{r.siteName}</div>
-      <div className="slip-s">{r.address}</div>
-      <div className="slip-s">Ph: {r.phone}</div>
-      {r.gstin && <div className="slip-s">GSTIN: {r.gstin}</div>}
+      <SlipHead s={r} />
       <hr />
       <div className="slip-big">{r.free ? r.free.pass ? 'RECEIPT · PASS' : 'RECEIPT · FREE' : 'PAYMENT RECEIPT'}</div>
       <div className="slip-plate"><i>IND</i>{prettyPlate(r.plate)}</div>
@@ -54,8 +67,8 @@ function ReceiptCopy({ db, r, t }: { db: DB; r: Receipt; t: Ticket }) {
       {r.payments.length > 0 && <div className="slip-paid-h">PAYMENTS</div>}
       {r.payments.map((p, i) => <div key={i} className="slip-row"><span>{paidBy(p)}</span><b>{rupees(p.amountPaise)}</b></div>)}
       {r.free && <div className="slip-free">{freeTitle(r.free)} · {r.free.reason}<br />{r.free.pass ? 'Nothing to pay' : `${rupees(r.free.waivedPaise)} waived`}</div>}
-      <div className="slip-qr-row"><TicketQR token={t.token} /><span>Scan to see this receipt on your phone, or to give feedback or raise a complaint.{tv && rt ? ` Rates: ${rupees(rt.firstPaise)} for the first ${rt.firstHours}h, then ${rupees(rt.perHourPaise)}/hr.` : ''}</span></div>
-      <div className="slip-feedback"><b>Feedback or complaint?</b><br />Scan the QR above · we reply on that page</div>
+      <div className="slip-qr-row"><TicketQR token={t.token} /><span><b>Scan for this receipt</b><br />Keep it on your phone, rate your visit or tell us what went wrong.{tv && rt && <><br />Rates: {rupees(rt.firstPaise)} for the first {rt.firstHours}h, then {rupees(rt.perHourPaise)}/hr.</>}</span></div>
+      <SlipWeb db={db} left />
       <div className="slip-foot"><b>Thank you for parking with us!</b><br />Drive safe · Issued by {r.issuedBy}</div>
     </div>
   )
@@ -72,11 +85,7 @@ export function Slip({ db, t, receipt }: { db: DB; t: Ticket; receipt?: boolean 
     <div className="slip" aria-label={receipt ? 'Receipt preview' : 'Entry slip preview'}>
       <div className="slip-sim">58 mm</div>
       <img className="slip-logo" src="skc.png" alt="SKC" />
-      <b className="slip-h">{db.settings.operator}</b>
-      <div>{db.settings.siteName}</div>
-      <div className="slip-s">{db.settings.address}</div>
-      <div className="slip-s">Ph: {db.settings.phone}</div>
-      {db.settings.gstin && <div className="slip-s">GSTIN: {db.settings.gstin}</div>}
+      <SlipHead s={db.settings} />
       <hr />
       <div className="slip-big">{receipt ? 'PAYMENT RECEIPT' : 'PARKING SLIP'}</div>
       <div className="slip-plate"><i>IND</i>{prettyPlate(t.plate)}</div>
@@ -107,7 +116,8 @@ export function Slip({ db, t, receipt }: { db: DB; t: Ticket; receipt?: boolean 
           {t.prepaidHours > 0 && <><br />Prepaid time is not refunded; extra time is charged at exit.</>}
         </div>
       </>}
-      <div className="slip-qr-row"><TicketQR token={t.token} /><span>{receipt ? 'Scan to see this receipt, or to give feedback or raise a complaint.' : 'Scan to see your receipt and pay.'}</span></div>
+      <div className="slip-qr-row"><TicketQR token={t.token} /><span>{receipt ? <><b>Scan for this receipt</b><br />Keep it on your phone, rate your visit or tell us what went wrong.</> : <><b>Scan to see your bill</b><br />{db.razorpayEnabled ? 'Pay from your phone before the exit.' : 'See your time and what to pay.'}</>}</span></div>
+      <SlipWeb db={db} left={receipt} />
       {!receipt && <div className="slip-foot"><b>Keep this slip safe.</b><br />Show it at the exit gate.<br />Thank you · Drive safe</div>}
     </div>
   )

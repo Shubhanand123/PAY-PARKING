@@ -75,3 +75,8 @@ Commits end with the Co-Authored-By/Claude-Session lines the session gives. Neve
 - POS offline: each POS call saves `parking_devices.last_seen` (at most once a minute). One silent for 10 minutes: a quarter instead of half. None heard for 1 hour: times in the next 3 hours cannot be booked. A POS silent for 12 hours is left out. Bookings already made always stay.
 - `db.bookingOpen` (types that can be booked) replaces the never-used `bookingSpaces`. A type needs spaces of its kind (cars, buses, two-wheelers) in Settings, Floors and yards. The website asks `bookingLeft` every 10 s while the form is open.
 - To go live: 1) migration `202612270004_pos_seen.sql`, 2) deploy the `parking` function, 3) merge.
+
+## Slips and the website (27 Dec 2026, built, NOT live)
+- One slip layout for every site (`Slip`, `ReceiptCopy` in `src/Gate.tsx`): the site's name is the big line; an empty address or phone is left out; a box for parkerparking.com names passes and booking only when that site sells them (`onlineAt` in `src/passes.ts`, sent to the gates as `db.online`).
+- The QR opens `VITE_CUSTOMER_SITE` (`.env.production`) + `/#/t/<token>`. The exit gate reads only the token, so slips with the old address still work. An old slip opened in a browser on the pages.dev address is sent to the website; not in the Android app.
+- Before going live: parkerparking.com must be on the website list in Razorpay and one real website payment must have worked, because every slip's payment then runs there.

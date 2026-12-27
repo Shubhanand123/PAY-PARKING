@@ -117,6 +117,9 @@ export function cancelBooking(db: DB, s: Staff, user: string, id: string, now: n
 export const bookingFor = (db: DB, plate: string, now: number, category?: string) => (db.bookings ?? []).find(b => b.plate === plate && b.status === 'booked' && (!category || b.category === category) && now >= b.at - EARLY_MIN * MIN && now < b.at + b.hours * HOUR)
 
 /** What the gates get: only passes and bookings they can still meet, with no customer or payment details. */
+/** What the website offers at this site, for the line about it on the slip. */
+export const onlineAt = (db: DB) => db.online ?? { pass: !db.settings.hidden && Object.values(db.passPrices ?? {}).some(p => Object.values(p).some(Boolean)), book: !db.settings.hidden && Boolean(db.bookingOpen?.length) }
+
 export function forGates(db: DB, now: number): Pick<DB, 'passes' | 'bookings'> {
   const bare = <T extends { user: string; orderId: string; paymentId: string }>(x: T): T => ({ ...x, user: '', orderId: '', paymentId: '' })
   return { passes: (db.passes ?? []).filter(p => p.till > now - 31 * DAY).map(bare), bookings: (db.bookings ?? []).filter(b => b.at + b.hours * HOUR > now - DAY).map(bare) }

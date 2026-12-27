@@ -73,4 +73,7 @@ export function Toast({ msg, tone = 'ok', onDone }: { msg: string; tone?: 'ok' |
 }
 
 export const complaintUrl = (id: string) => location.href.split('#')[0] + '#/complaint/' + id
-export const ticketUrl = (token: string) => location.href.split('#')[0] + '#/t/' + token
+/** The customer website. Empty in test builds: they have no server, so the slip opens on the same page. */
+export const customerSite = String(import.meta.env.VITE_CUSTOMER_SITE ?? '').replace(/\/$/, '')
+/** What the QR on a slip opens. The exit gate reads only the last part, so old slips with the old address still work. */
+export const ticketUrl = (token: string) => (customerSite ? customerSite + '/' : location.href.split('#')[0]) + '#/t/' + token

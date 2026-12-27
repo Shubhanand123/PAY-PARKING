@@ -85,6 +85,7 @@ test('the gates never see who bought, the payment ids or the prices', () => {
   const db = open(), now = Date.now(); pass(db, now); book(db, now + 2 * HOUR, now)
   const text = JSON.stringify(gateView(db, now))
   for (const secret of ['u1', 'order_1', 'pay_1', 'pay_b', 'passPrices', 'bookingOpen']) assert.ok(!text.includes(`"${secret}"`), secret)
+  assert.deepEqual(gateView(db, now).online, { pass: true, book: true }); assert.deepEqual(gateView(seed(false), now).online, { pass: false, book: false }, 'the slip names only what is sold')
   assert.equal(forGates(db, now).passes!.length, 1); assert.equal(forGates(db, now).bookings!.length, 1)
   runAction(db, 'owner', addFreeVehicle, P, 'Staff', null); assert.equal(billFor(db, { ...enter(db), entryAt: now }, now + 9 * HOUR).free?.pass, undefined)
 })

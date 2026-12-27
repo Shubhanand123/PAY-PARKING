@@ -116,6 +116,7 @@ export type DB = {
   passes?: Pass[]; passSeq?: number
   bookingOpen?: string[]   // vehicle types that can be booked; how many is counted live (src/spaces.ts)
   bookings?: Booking[]
+  online?: { pass: boolean; book: boolean }   // only in what the gates get: what the slip may say about the website
   reports?: IssuedReport[] // reports printed with a check code (src/reports.ts), for the public verify page
 }
 

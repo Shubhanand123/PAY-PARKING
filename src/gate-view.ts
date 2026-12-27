@@ -1,5 +1,5 @@
 import type { DB, Ticket } from './engine'
-import { forGates } from './passes.ts'
+import { forGates, onlineAt } from './passes.ts'
 
 /** How far back a gate sees finished tickets: covers "today" in India plus the hours around midnight. */
 export const GATE_WINDOW_MS = 36 * 3600_000
@@ -19,6 +19,7 @@ export function gateView(db: DB, now: number): DB {
   return {
     ...rest,
     ...forGates(db, now),
+    online: onlineAt(db),
     tickets,
     payments: db.payments.filter(p => kept.has(p.ticketId) || p.at >= since),
     audit: [],

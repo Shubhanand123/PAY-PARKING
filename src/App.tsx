@@ -4,7 +4,7 @@ import { apiEnabled, callParking, currentSnapshot, deviceKey, isOfflineError, op
 import { nativeApp, PlateReader, testBuild } from './native'
 import { fmtTime, type DB } from './engine'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { useDB, useNow, Ico, Toast } from './ui'
+import { customerSite, useDB, useNow, Ico, Toast } from './ui'
 import { Entry, Exit, Customer } from './Gate'
 import { PlateScanner } from './PlateScanner'
 import { drawWindmill } from './code93'
@@ -37,6 +37,8 @@ const isPublic = (r: string) => r === 'privacy' || r === 'terms' || r === 'compl
 export default function App() {
   const [r, setR] = useState(route())
   useEffect(() => { const f = () => setR(route()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
+  // A customer scanned a slip printed before the website: open the same slip there.
+  if (customerSite && !nativeApp && r.startsWith('t/')) { location.replace(customerSite + '/#/' + r); return <main className="content"><p role="status">Opening your parking bill…</p></main> }
   if (isPublic(r)) return <><Suspense fallback={<main className="content"><p role="status">Loading…</p></main>}><PublicPages route={r} /></Suspense>{testBuild && <TestBar />}</>
   return !apiEnabled ? <LocalApp /> : openAccess ? <OpenApp /> : <ConnectedApp />
 }

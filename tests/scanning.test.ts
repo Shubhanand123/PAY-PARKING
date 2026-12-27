@@ -110,3 +110,8 @@ test('plateFromText drops a doubled zero read as O0', async () => {
   const { plateFromText } = await import('../src/plate-reading.ts')
   assert.equal(plateFromText('GAO02T 7319', 80)?.plate, 'GA02T7319')
 })
+
+test('a slip opens the website, and the exit gate still reads it', () => {
+  const token = 'ab12'.repeat(8)
+  assert.equal(ticketTokenFromQr('https://parkerparking.com/#/t/' + token), token); assert.equal(ticketTokenFromQr('https://pay-parking-ekb.pages.dev/#/t/' + token), token)
+})
