@@ -8,6 +8,7 @@
 //  * A booking is paid ahead. When that vehicle comes in, the money moves to its ticket as "paid in booking";
 //    only a longer stay is charged at the exit. Cancelled before its start time: the full amount goes back.
 import { activeTariff, charge, istDay, isSupportedPlateFormat, log, prettyPlate, Refused, rupees, uid, type DB, type Staff, type Ticket } from './engine.ts'
+import { passNumber } from './numbers.ts'
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 export const PLANS = [{ id: 'w', name: '1 week', days: 7 }, { id: 'm', name: '1 month', days: 30 }, { id: 'q', name: '3 months', days: 90 }, { id: 'y', name: '1 year', days: 365 }] as const
@@ -71,7 +72,7 @@ export function addPass(db: DB, s: Staff, o: { user: string; plate: string; cate
   const old = db.passes?.find(p => p.orderId === o.orderId)
   if (old) return old
   const p = PLANS.find(x => x.id === o.plan)!, n = db.passSeq = (db.passSeq ?? 0) + 1
-  const pass: Pass = { ...o, id: uid(), no: `SKC-P-${istDay(now).slice(2, 7).replace('-', '')}-${String(n).padStart(3, '0')}`, name: p.name, days: p.days, ...span(db, o.plate, p.days, now), at: now }
+  const pass: Pass = { ...o, id: uid(), no: passNumber(now, n, db.settings.siteCode), name: p.name, days: p.days, ...span(db, o.plate, p.days, now), at: now }
   db.passes = [...db.passes ?? [], pass]
   log(db, s, 'pass', `Pass ${pass.no} · ${prettyPlate(o.plate)} · ${kind(db, o.category)}, ${p.name} · ${rupees(o.paise)} paid online`)
   return pass

@@ -1,7 +1,7 @@
 // The real website: the parking server for everything, Supabase for the Google and Apple sign-in.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DB } from '../../engine'
-import type { AccountView, SiteInfo } from '../account'
+import type { AccountView, SitesInfo } from '../account'
 import type { Api, Bought, Plans, Provider, Scanned } from './data'
 
 const url = String(import.meta.env.VITE_PARKING_API ?? '').replace(/\/$/, ''), key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '')
@@ -38,7 +38,7 @@ async function pay(action: string, description: string, ...args: unknown[]): Pro
 }
 
 export const api: Api = {
-  info: async () => (await call<SiteInfo>('siteInfo')).result,
+  info: async () => (await call<SitesInfo>('siteInfo')).result,
   slip: async token => (await call('customer', [token])).db!,
   rate: async (token, score) => (await call('customerRate', [token, score, null])).db!,
   complain: async (token, input, photos) => { const r = await call<{ id: string }>('customerComplaint', [token, input, photos]); return { id: r.result.id, db: r.db! } },
@@ -85,8 +85,8 @@ export const api: Api = {
   removeAccount: async () => { await call('myDelete', [], true); await (await auth()).auth.signOut({ scope: 'local' }) },
 
   myPlans: () => plans('myPlans'),
-  book: (plate, at, hours, paise) => pay('myBook', 'Parking booking ' + plate, plate, at, hours, paise),
-  buy: (plate, plan, design, paise) => pay('myBuy', 'Parking pass ' + plate, plate, plan, design, paise),
+  book: (site, plate, at, hours, paise) => pay('myBook', 'Parking booking ' + plate, plate, at, hours, paise, site),
+  buy: (site, plate, plan, design, paise) => pay('myBuy', 'Parking pass ' + plate, plate, plan, design, paise, site),
   cancel: id => plans('myCancel', id),
   design: (id, design) => plans('myDesign', id, design),
 }

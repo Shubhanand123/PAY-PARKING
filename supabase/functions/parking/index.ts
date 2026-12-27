@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   capturedQrPayment, closeRazorpayQr, createRazorpayQr, razorpayQrId,
   cancelRazorpayLink, createRazorpayLink, createRazorpayOrder, fetchRazorpayLink, fetchRazorpayPayment, findCapturedPayment, RazorpayServiceError,
@@ -6,7 +7,8 @@ import {
 } from './razorpay.ts'
 import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
-import { anyTicketId } from '../../../src/numbers.ts'
+import { anyTicketId, siteInTicket } from '../../../src/numbers.ts'
+import { badAreas, goodMap, HOME, newSite, SITE_RE, siteOf, summary, type SiteInput } from '../../../src/sites.ts'
 import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-sync.ts'
 import * as passes from '../../../src/passes.ts'
 import { DESIGNS } from '../../../src/customer/web/pass-types.ts'
@@ -52,7 +54,7 @@ type AuthUser = {
   id: string
   phone?: string
   email?: string
-  app_metadata?: { parking_role?: 'owner' | 'entry' | 'exit' | 'both'; parking_label?: string; parking_mobile?: string; parking_enabled?: boolean }
+  app_metadata?: { parking_role?: 'owner' | 'entry' | 'exit' | 'both'; parking_label?: string; parking_mobile?: string; parking_enabled?: boolean; parking_site?: string }
 }
 
 async function authRequest(path: string, options: RequestInit = {}, bearer = serviceKey) {
@@ -213,7 +215,7 @@ const isText = (value: unknown) => typeof value === 'string' && value.length <= 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 const settingsRequired = ['siteName', 'operator', 'address', 'phone', 'payAtEntry', 'cancelNeedsReason', 'capacity']
-const settingsOptional = ['gstin', 'siteCode', 'grievanceName', 'grievancePhone', 'grievanceEmail']
+const settingsOptional = ['gstin', 'siteCode', 'grievanceName', 'grievancePhone', 'grievanceEmail', 'areas', 'mapUrl', 'hidden']
 
 function valid(kind: string, value: unknown, db: parking.DB): boolean {
   switch (kind) {
@@ -238,7 +240,9 @@ function valid(kind: string, value: unknown, db: parking.DB): boolean {
       return isObject(value) && settingsRequired.every(k => k in value) && Object.keys(value).every(k => settingsRequired.includes(k) || settingsOptional.includes(k))
         && ['siteName', 'operator', 'address', 'phone'].every(k => isText(value[k]))
         && ['grievanceName', 'grievancePhone', 'grievanceEmail'].every(k => value[k] === undefined || (typeof value[k] === 'string' && (value[k] as string).length <= 120))
-        && (value.siteCode === undefined || (typeof value.siteCode === 'string' && /^[A-Z]{2}\d$/.test(value.siteCode)))
+        && siteOf(value) === siteOf(db.settings) // the code is part of every ticket number: it never changes
+        && (value.areas === undefined || !badAreas(value.areas)) && (value.mapUrl === undefined || goodMap(value.mapUrl))
+        && (value.hidden === undefined || (typeof value.hidden === 'boolean' && siteOf(db.settings) !== HOME))
         && Boolean(String(value.siteName).trim() && String(value.operator).trim())
         && isInteger(value.capacity) // 0 = number of spaces not tracked
         && (value.gstin === undefined || (typeof value.gstin === 'string' && /^([0-9]{2}[A-Z0-9]{13})?$/.test(value.gstin)))
@@ -248,7 +252,7 @@ function valid(kind: string, value: unknown, db: parking.DB): boolean {
 }
 
 type State = { version: number; db: parking.DB }
-const deviceCache = new Map<string, { device: { role: string; label: string }; at: number }>()
+const deviceCache = new Map<string, { device: { role: string; label: string; site?: string }; at: number }>()
 const deviceCacheMs = Number(Deno.env.get('PARKING_DEVICE_CACHE_MS') ?? 20_000)
 // The gate lock is read at most every 10 s, so open-gate requests stay fast.
 let lockCache = { value: false, at: 0 }
@@ -256,12 +260,36 @@ async function gatesLocked() {
   if (Date.now() - lockCache.at > 10_000) lockCache = { value: Boolean((await state()).db.gateLock), at: Date.now() }
   return lockCache.value
 }
-const statePath = 'parking_runtime?id=eq.true'
-const read = () => database<State[]>(statePath + '&select=db,version')
+// ---------- sites (rules in src/sites.ts) ----------
+// Each site has its own records: the first one (GA1) in parking_runtime, the others in parking_site_runtime.
+// Everything below reads and saves "the current site", which is set once for each request.
+const siteNow = new AsyncLocalStorage<string>()
+const site = () => siteNow.getStore() ?? HOME
+const at = <T>(code: string, run: () => Promise<T>) => siteNow.run(code, run)
+const statePath = () => site() === HOME ? 'parking_runtime?id=eq.true' : 'parking_site_runtime?site=eq.' + site()
+const read = () => database<State[]>(statePath() + '&select=db,version')
+let codesCache = { codes: [HOME], at: 0 }
+/** Every site, the first one in front. Looked up at most every 15 s; if that fails, the last answer stays. */
+async function siteCodes() {
+  if (Date.now() - codesCache.at > 15_000) {
+    const rows = await database<Array<{ site: string }>>('parking_site_runtime?select=site&order=site.asc').catch(error => { console.error('Sites not read: ' + error); return undefined })
+    codesCache = { codes: rows ? [HOME, ...rows.map(r => r.site).filter(c => SITE_RE.test(c) && c !== HOME)] : codesCache.codes, at: Date.now() }
+  }
+  return codesCache.codes
+}
+const everySite = async () => Promise.all((await siteCodes()).map(code => at(code, state)))
+/** The site with a ticket that contains `part`, e.g. { token }. The first site when no other has it. */
+async function siteHolding(...parts: object[]) {
+  if ((await siteCodes()).length < 2) return HOME
+  const found = await Promise.all(parts.map(part => database<string | null>('rpc/parking_site_of', { method: 'POST', body: JSON.stringify({ part }) })))
+  return found.find(Boolean) ?? HOME
+}
+const siteOfOrder = (orderId: string) => siteHolding({ onlineCheckout: { orderId } }, { oldCheckouts: [{ orderId }] }, { upiCheck: { orderId } })
 
 async function state() {
   const [current] = await read()
   if (current) return current
+  if (site() !== HOME) throw new parking.Refused('This site was not found.')
   const db = parking.seed(false)
   db.staff = [
     { id: 'ravi', name: 'Entry gate', role: 'attendant', gate: 'Entry' },
@@ -283,11 +311,11 @@ function publishState(current: State, role: string) {
   const { complaints: _c, ratings: _r, reports: _p, cashCloses: _k, ...gate } = all
   // Gates get only recent tickets (src/gate-view.ts); the Owner gets everything.
   const db = role === 'owner' ? all : gateView(gate as parking.DB, Date.now())
-  return { ...current, role, db: { ...db, razorpayEnabled: Boolean(razorpay), razorpayTest: Boolean(razorpay?.keyId.startsWith('rzp_test_')) } as parking.DB }
+  return { ...current, role, site: siteOf(current.db.settings), db: { ...db, razorpayEnabled: Boolean(razorpay), razorpayTest: Boolean(razorpay?.keyId.startsWith('rzp_test_')) } as parking.DB }
 }
 
 async function saveState(db: parking.DB, version: number) {
-  const [saved] = await database<State[]>(statePath + '&version=eq.' + version, {
+  const [saved] = await database<State[]>(statePath() + '&version=eq.' + version, {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ db, version: version + 1 }),
@@ -602,6 +630,7 @@ async function razorpayWebhook(request: Request, raw: string, body: Record<strin
   const pay = payload.payment?.entity
   const orderRef = typeof qrId === 'string' && razorpayQrId.test(qrId) ? qrId : typeof pay?.order_id === 'string' && razorpayOrderId.test(pay.order_id) ? pay.order_id : undefined
   const payId = typeof pay?.id === 'string' ? pay.id : '', payAmount = Number(pay?.amount)
+  return at(orderRef ? await siteOfOrder(orderRef) : HOME, async () => {
   if (orderRef && pay && pay.status === 'captured' && razorpayPaymentId.test(payId)
     && pay.currency === 'INR' && Number.isSafeInteger(payAmount) && !Number(pay.amount_refunded ?? 0)) {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -641,6 +670,7 @@ async function razorpayWebhook(request: Request, raw: string, body: Record<strin
   // Same checks as the gate's own "check payment": confirm with Razorpay, capture, then mark the ticket Paid.
   const result = await paymentRoute('check-payment', { ticket_token: ticket.token })
   return reply({ ok: true, status: result.status })
+  })
 }
 
 /** A ticket no longer in the live records (nightly trim), with its payments, from the history tables. */
@@ -657,10 +687,10 @@ async function withHistory(db: parking.DB, from: string, to: string): Promise<pa
   if (!db.archivedBefore || start >= db.archivedBefore) return db
   const lo = new Date(start - 31 * 86400_000).toISOString(), hi = new Date(Math.min(end, db.archivedBefore) + 86400_000).toISOString()
   const [tickets, payments, events] = await Promise.all([
-    database<Array<{ data: parking.Ticket }>>(`parking_ticket_history?select=data&entry_at=gte.${lo}&entry_at=lt.${hi}&limit=100000`),
-    database<Array<{ data: parking.Payment }>>(`parking_payment_history?select=data&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&limit=100000`),
+    database<Array<{ data: parking.Ticket }>>(`parking_ticket_history?select=data&site=eq.${site()}&entry_at=gte.${lo}&entry_at=lt.${hi}&limit=100000`),
+    database<Array<{ data: parking.Payment }>>(`parking_payment_history?select=data&site=eq.${site()}&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&limit=100000`),
     database<Array<{ event_id: string; at_ms: number; actor: string; kind: string; ticket_id: string | null; text: string; amount_paise: number | null }>>(
-      `parking_events?select=event_id,at_ms,actor,kind,ticket_id,text,amount_paise&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&order=seq.asc&limit=100000`),
+      `parking_events?select=event_id,at_ms,actor,kind,ticket_id,text,amount_paise&site=eq.${site()}&at=gte.${new Date(start).toISOString()}&at=lt.${hi}&order=seq.asc&limit=100000`),
   ])
   const t = new Map(tickets.map(r => [r.data.id, r.data])); for (const x of db.tickets) t.set(x.id, x)
   const p = new Map(payments.map(r => [r.data.id, r.data])); for (const x of db.payments) p.set(x.id, x)
@@ -700,6 +730,9 @@ let lastComplaintTidy = 0
 async function tidyComplaints() {
   if (Date.now() - lastComplaintTidy < 6 * 3600_000) return
   lastComplaintTidy = Date.now()
+  for (const code of await siteCodes()) await at(code, tidySite)
+}
+async function tidySite() {
   for (let attempt = 0; attempt < 5; attempt++) {
     const { db, version } = await state()
     const { changed, photos } = care.tidyComplaints(db)
@@ -718,10 +751,11 @@ async function customerRows(user: string): Promise<account.Rows> {
   return { cars: cars.map(c => ({ ...c, since: Date.parse(c.since) })), saved: saved.map(s => ({ token: s.token, at: Date.parse(s.saved_at) })) }
 }
 /** Tickets of this account that the nightly trim has moved out of the live records. */
-async function customerHistory(db: parking.DB, rows: account.Rows) {
-  if (!db.archivedBefore) return []
-  const live = new Set(db.tickets.map(t => t.token)), path = 'parking_ticket_history?select=data&order=entry_at.desc&limit=100&'
-  const tokens = rows.saved.map(s => s.token).filter(t => !live.has(t)), cars = rows.cars.filter(c => c.state === 'mine' && c.since < db.archivedBefore!)
+async function customerHistory(dbs: parking.DB[], rows: account.Rows) {
+  const before = Math.max(...dbs.map(db => db.archivedBefore ?? 0))
+  if (!before) return []
+  const live = new Set(dbs.flatMap(db => db.tickets.map(t => t.token))), path = 'parking_ticket_history?select=data&order=entry_at.desc&limit=100&'
+  const tokens = rows.saved.map(s => s.token).filter(t => !live.has(t)), cars = rows.cars.filter(c => c.state === 'mine' && c.since < before)
   const parts = await Promise.all([
     ...(tokens.length ? [database<Array<{ data: parking.Ticket }>>(path + 'token=in.(' + tokens.slice(0, 100).join(',') + ')')] : []),
     ...cars.map(c => database<Array<{ data: parking.Ticket }>>(path + 'plate=eq.' + c.plate + '&entry_at=gte.' + new Date(c.since).toISOString())),
@@ -742,8 +776,8 @@ async function change<T>(run: (db: parking.DB) => T): Promise<{ db: parking.DB; 
 /** The money has arrived: give the pass or the booking, once. */
 async function settleOrder(order: WebOrder, paymentId: string) {
   if (order.status !== 'paid') {
-    const o = { ...order.details, user: order.user_id ?? '', paise: order.amount_paise, orderId: order.order_id, paymentId }
-    await change(db => order.kind === 'pass' ? passes.addPass(db, website(db), o as unknown as Parameters<typeof passes.addPass>[2], Date.now()) : passes.addBooking(db, website(db), o as unknown as Parameters<typeof passes.addBooking>[2], Date.now()))
+    const { site: _site, ...about } = order.details, o = { ...about, user: order.user_id ?? '', paise: order.amount_paise, orderId: order.order_id, paymentId }
+    await at(String(order.details.site ?? HOME), () => change<unknown>(db => order.kind === 'pass' ? passes.addPass(db, website(db), o as unknown as Parameters<typeof passes.addPass>[2], Date.now()) : passes.addBooking(db, website(db), o as unknown as Parameters<typeof passes.addBooking>[2], Date.now())))
     await database('customer_orders?order_id=eq.' + order.order_id, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status: 'paid', payment_id: paymentId }) })
     console.log('Website order paid: ' + order.kind + ' ' + order.order_id + ' ' + paymentId)
   }
@@ -757,19 +791,21 @@ async function settleOpenOrders(user?: string) {
   await Promise.all(open.map(async o => { const paid = await paidOrder(razorpay!, o.order_id, o.amount_paise).catch(() => undefined); if (paid) await settleOrder(o, paid.id) }))
 }
 async function customerPlans(user: string, action: string, args: unknown[]) {
-  const now = Date.now(), plans = (db: parking.DB) => ({ plans: account.myPlans(db, user, now) })
+  const now = Date.now(), plans = async () => ({ plans: account.allPlans((await everySite()).map(s => s.db), user, now) })
+  /** The site that holds this person's pass or booking. */
+  const holder = async (kind: 'passes' | 'bookings', id: unknown) => siteOf((await everySite()).find(s => s.db[kind]?.some(x => x.id === id && x.user === user))?.db.settings ?? {})
   if (action === 'myPlans') {
     await settleOpenOrders(user).catch(error => console.error('Website payments not checked: ' + error))
-    return reply({ result: plans((await state()).db) })
+    return reply({ result: await plans() })
   }
   if (action === 'myDesign') {
     const [id, design] = args
     if (!DESIGNS.some(d => d[0] === design)) return reply({ error: 'Choose a design.' }, 400)
-    const { db } = await change(db => { const p = db.passes?.find(x => x.id === id && x.user === user); if (!p) throw new parking.Refused('Pass not found.'); p.design = design as string })
-    return reply({ result: plans(db) })
+    await at(await holder('passes', id), () => change(db => { const p = db.passes?.find(x => x.id === id && x.user === user); if (!p) throw new parking.Refused('Pass not found.'); p.design = design as string }))
+    return reply({ result: await plans() })
   }
-  if (action === 'myCancel') {
-    const { db, result: b } = await change(db => passes.cancelBooking(db, website(db), user, String(args[0]), now))
+  if (action === 'myCancel') return at(await holder('bookings', args[0]), async () => {
+    const { result: b } = await change(db => passes.cancelBooking(db, website(db), user, String(args[0]), now))
     if (b.paise && b.paymentId) {
       try { if (!razorpay) throw new Error('no key'); await refundRazorpayPayment(razorpay, b.paymentId, b.paise, 'Parking booking cancelled') }
       catch (error) {
@@ -777,8 +813,8 @@ async function customerPlans(user: string, action: string, args: unknown[]) {
         await change(db => { db.offlineIssues = [...(db.offlineIssues ?? []), { at: now, opId: 'booking-' + b.id, ticketId: b.id, device: 'Razorpay', text: `${parking.prettyPlate(b.plate)}: booking cancelled on the website, but the refund of ${parking.rupees(b.paise)} did not start. Refund Razorpay payment ${b.paymentId} from the Razorpay dashboard.` }].slice(-500) })
       }
     }
-    return reply({ result: plans(db) })
-  }
+    return reply({ result: await plans() })
+  })
   if (action === 'myPaid') {
     const [orderId, paymentId] = args
     if (!razorpay || typeof orderId !== 'string' || !razorpayOrderId.test(orderId) || !(paymentId == null || (typeof paymentId === 'string' && razorpayPaymentId.test(paymentId)))) return reply({ error: 'Payment not found.' }, 400)
@@ -787,28 +823,32 @@ async function customerPlans(user: string, action: string, args: unknown[]) {
     const paid = order.status === 'paid' ? undefined : await paidOrder(razorpay, orderId, order.amount_paise, paymentId as string | undefined)
     if (order.status !== 'paid' && !paid) return reply({ error: 'Razorpay has not confirmed the payment yet.' }, 409)
     if (paid) await settleOrder(order, paid.id)
-    const { db } = await state(), found = order.kind === 'pass' ? db.passes?.find(p => p.orderId === orderId) : db.bookings?.find(b => b.orderId === orderId)
-    return reply({ result: { ...plans(db), id: found?.id } })
+    const { db } = await at(String(order.details.site ?? HOME), state), found = order.kind === 'pass' ? db.passes?.find(p => p.orderId === orderId) : db.bookings?.find(b => b.orderId === orderId)
+    return reply({ result: { ...await plans(), id: found?.id } })
   }
-  // myBuy(plate, plan, design, price shown) and myBook(plate, at, hours, price shown)
-  const [plate, second, third, shown] = args
+  // myBuy(plate, plan, design, price shown, site) and myBook(plate, at, hours, price shown, site). Pages from before there were sites send none.
+  const [plate, second, third, shown, where = HOME] = args
+  if (typeof where !== 'string' || !(await siteCodes()).includes(where)) return reply({ error: 'Choose a site.' }, 400)
   if (typeof plate !== 'string' || !/^[A-Z0-9]{4,20}$/.test(plate)) return reply({ error: 'Choose a car.' }, 400)
   const [car] = await database<CarRow[]>('customer_cars?select=plate,category,state,since&user_id=eq.' + user + '&plate=eq.' + plate)
   if (!car || car.state === 'not_mine') return reply({ error: 'Add this car first.' }, 409)
+  return at(where, async () => {
   const { db } = await state(), pass = action === 'myBuy', about = { plate, category: car.category }
+  if (db.settings.hidden) return reply({ error: 'This site is not open yet.' }, 409)
   if (pass ? typeof second !== 'string' || !DESIGNS.some(d => d[0] === third) : !isTime(second) || !isInteger(third)) return reply({ error: 'Check the details and try again.' }, 400)
   const { paise } = pass ? passes.quotePass(db, user, plate, car.category, second as string, now) : passes.quoteBooking(db, user, plate, car.category, second as number, third as number, now)
   if (paise !== shown) return reply({ error: `The price is now ${parking.rupees(paise)}. Open this page again to see it.` }, 409)
-  const details = pass ? { ...about, plan: second, design: third } : { ...about, at: second, hours: third }
+  const details = { ...(pass ? { ...about, plan: second, design: third } : { ...about, at: second, hours: third }), ...(where === HOME ? {} : { site: where }) }
   if (paise === 0) {
-    const { db: next, result } = await change(d => { passes.quoteBooking(d, user, plate, car.category, second as number, third as number, now); return passes.addBooking(d, website(d), { ...about, user, at: second as number, hours: third as number, paise: 0, orderId: '', paymentId: '' }, now) })
-    return reply({ result: { ...plans(next), id: result.id } })
+    const { result } = await change(d => { passes.quoteBooking(d, user, plate, car.category, second as number, third as number, now); return passes.addBooking(d, website(d), { ...about, user, at: second as number, hours: third as number, paise: 0, orderId: '', paymentId: '' }, now) })
+    return reply({ result: { ...await plans(), id: result.id } })
   }
   if (!razorpay || paise < 100) return reply({ error: 'Online payment is not available now.' }, 503)
   const order = await createRazorpayOrder(razorpay, paise, 'INR', ((pass ? 'PASS-' : 'BOOK-') + plate + '-' + now.toString(36)).slice(0, 40))
   if (!razorpayOrderId.test(order.id) || order.amount !== paise) throw new RazorpayServiceError('Razorpay returned an unexpected order.')
   await database('customer_orders', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ order_id: order.id, user_id: user, kind: pass ? 'pass' : 'booking', details, amount_paise: paise }) })
   return reply({ result: { order: { id: order.id, amount: paise, key: razorpay.keyId } } })
+  })
 }
 
 async function customerAccount(request: Request, action: string, args: unknown[]) {
@@ -824,7 +864,7 @@ async function customerAccount(request: Request, action: string, args: unknown[]
     return gone.ok ? reply({ result: true }) : reply({ error: 'Your account could not be deleted. Try again.' }, 502)
   }
   if (['myPlans', 'myBuy', 'myBook', 'myPaid', 'myCancel', 'myDesign'].includes(action)) return await customerPlans(person.id, action, args)
-  const now = Date.now(), { db } = await state()
+  const now = Date.now(), dbs = (await everySite()).map(s => s.db), [db] = dbs
   let rows = await customerRows(person.id), extra = {}
   const mine = 'user_id=eq.' + person.id
   const save = async (next: account.Rows) => {
@@ -838,7 +878,7 @@ async function customerAccount(request: Request, action: string, args: unknown[]
   try {
     if (action === 'myScan' || action === 'myAnswer') {
       if (typeof first !== 'string' || !/^[a-f0-9]{32}$/.test(first)) return reply({ error: 'Ticket not found.' }, 404)
-      const ticket = db.tickets.find(t => t.token === first) ?? (await archivedTicket(first).catch(() => undefined))?.ticket
+      const ticket = dbs.flatMap(d => d.tickets).find(t => t.token === first) ?? (await archivedTicket(first).catch(() => undefined))?.ticket
       if (!ticket) return reply({ error: 'Ticket not found.' }, 404)
       const kept = account.saveSlip(rows, ticket, now)
       if (action === 'myScan') { await save(kept.rows); extra = { ask: kept.ask, plate: ticket.plate, category: ticket.category } }
@@ -855,7 +895,7 @@ async function customerAccount(request: Request, action: string, args: unknown[]
     if (error instanceof account.Problem) return reply({ error: error.message }, 409)
     throw error
   }
-  return reply({ result: { ...extra, account: account.accountView(db, rows, now, await customerHistory(db, rows).catch(() => [])) } })
+  return reply({ result: { ...extra, account: account.accountViews(dbs, rows, now, await customerHistory(dbs, rows).catch(() => [])) } })
 }
 
 // ---------- request limits ----------
@@ -899,7 +939,7 @@ async function handle(request: Request): Promise<Response> {
     const subroute = new URL(request.url).pathname.split('/').at(-1)
     // Keep-awake ping (a scheduled job calls this every few minutes so the first payment is not slow).
     if (body?.action === 'ping') {
-      await reconcileUpi().catch(error => console.error('UPI reconcile failed: ' + error))
+      for (const code of await siteCodes()) await at(code, reconcileUpi).catch(error => console.error('UPI reconcile failed at ' + code + ': ' + error))
       await cleanOldScans().catch(error => console.error('Scan clean-up failed: ' + error))
       await tidyComplaints().catch(error => console.error('Complaint clean-up failed: ' + error))
       await settleOpenOrders().catch(error => console.error('Website payments not checked: ' + error))
@@ -916,19 +956,19 @@ async function handle(request: Request): Promise<Response> {
       return reply({ error: 'Send a JSON payment request.' }, 400)
     }
     if (isPaymentRoute(action) && body.ticket_token !== undefined && !request.headers.has('Authorization') && !request.headers.has('X-Device-Key')) {
-      return await paymentRoute(action, body)
+      return await at(await siteHolding({ token: String(body.ticket_token) }), () => paymentRoute(action, body))
     }
     if (action === 'customer') {
       if (typeof args[0] !== 'string' || !/^[a-f0-9]{32}$/.test(args[0])) return reply({ error: 'Ticket not found.' }, 404)
-      const [current] = await read()
-      const ticket = current?.db.tickets.find(item => item.token === args[0])
-      if (!ticket && current) {
+      const [live] = await at(await siteHolding({ token: args[0] }), read)
+      const ticket = live?.db.tickets.find(item => item.token === args[0])
+      if (!ticket) {
         // Older than the live window: read it from the permanent history (read-only page).
         const old = await archivedTicket(args[0]).catch(() => undefined)
-        if (old) return reply({ db: customerView({ ...current.db, payments: old.payments }, old.ticket) })
+        const [home] = old ? await at(siteInTicket(old.ticket.id) ?? siteOf(old.ticket), read) : []
+        return old && home ? reply({ db: customerView({ ...home.db, payments: old.payments }, old.ticket) }) : reply({ error: 'Ticket not found.' }, 404)
       }
-      if (!ticket) return reply({ error: 'Ticket not found.' }, 404)
-      return reply({ db: customerView(current.db, ticket) })
+      return reply({ db: customerView(live.db, ticket) })
     }
     // Ticket page (public, the slip's QR token is the key): smiley rating, complaint, writing back.
     if (action === 'customerRate' || action === 'customerComplaint' || action === 'customerMessage') {
@@ -936,6 +976,7 @@ async function handle(request: Request): Promise<Response> {
       if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) return reply({ error: 'Ticket not found.' }, 404)
       if (action === 'customerRate' && !(isInteger(args[1]) && (args[2] == null || isText(args[2])))) return reply({ error: 'Choose a smiley.' }, 400)
       if (action === 'customerMessage' && !(typeof args[1] === 'string' && args[1].length <= 40 && typeof args[2] === 'string' && args[2].length <= 2000)) return reply({ error: 'Write a message.' }, 400)
+      return await at(await siteHolding({ token }), async () => {
       let paths: string[] = []
       if (action === 'customerComplaint') {
         const [, input, photos = []] = args
@@ -974,19 +1015,21 @@ async function handle(request: Request): Promise<Response> {
       }
       await removePhotos(paths)
       return reply({ error: 'Busy. Please try again.' }, 409)
+      })
     }
     // Public: check a printed report's code; the business details for the privacy and terms pages.
     if (action === 'verifyReport') {
       if (typeof args[0] !== 'string' || args[0].length > 20) return reply({ error: 'Enter the check code.' }, 400)
-      const found = verifyReport((await state()).db, args[0])
+      const code = args[0], found = (await everySite()).map(s => verifyReport(s.db, code)).find(Boolean)
       return found ? reply({ result: found }) : reply({ error: 'No report has this check code.' }, 404)
     }
     // Public: a customer without the slip checks a complaint (its number and the mobile given with it must both match).
     if (action === 'findComplaint') {
       if (!args.slice(0, 2).every(v => typeof v === 'string' && v.length <= 40) || args.length !== 2) return reply({ error: 'Enter the complaint number and mobile number.' }, 400)
-      return reply({ result: care.findComplaint((await state()).db, args[0] as string, args[1] as string) })
+      const [no, mobile] = args as string[], code = care.siteInComplaint(no)
+      return reply({ result: care.findComplaint((await at((await siteCodes()).includes(code) ? code : HOME, state)).db, no, mobile) })
     }
-    if (action === 'siteInfo') return reply({ result: account.siteInfo((await state()).db, Date.now(), Boolean(razorpay)) })
+    if (action === 'siteInfo') return reply({ result: account.sitesInfo((await everySite()).map(s => s.db), Date.now(), Boolean(razorpay)) })
     if (/^my[A-Z]/.test(action)) return await customerAccount(request, action, args)
     if (action === 'publicInfo') {
       const { settings } = (await state()).db
@@ -1014,6 +1057,7 @@ async function handle(request: Request): Promise<Response> {
     let signedIn: AuthUser | undefined
     let role: string
     let deviceLabel: string | undefined
+    let where = HOME // the site this request works on
     if (authorization?.startsWith('Bearer ')) {
       const response = await authRequest('user', {}, authorization.slice(7))
       if (!response.ok) return reply({ error: 'Sign in again to continue.' }, 401)
@@ -1029,6 +1073,7 @@ async function handle(request: Request): Promise<Response> {
           method: 'POST', body: JSON.stringify({ owner_id: signedIn?.id, owner_session: session, owner_mobile: access.parking_mobile }),
         })) return reply({ error: 'Sign in again with your current Owner password.' }, 401)
       }
+      if (isGate(role) && access.parking_site) where = access.parking_site
       if (isGate(role) && access.parking_mobile) {
         const session = verifiedSessionId(authorization.slice(7))
         if (!session || !await database<boolean>('rpc/parking_pos_session_valid', {
@@ -1051,12 +1096,19 @@ async function handle(request: Request): Promise<Response> {
       // A POS removed in the dashboard stops working within 20 s.
       const cached = deviceCache.get(digest)
       const device = cached && Date.now() - cached.at < deviceCacheMs ? cached.device
-        : (await database<Array<{ role: string; label: string }>>('parking_devices?enabled=eq.true&select=role,label&key_hash=eq.' + digest))[0]
+        : (await database<Array<{ role: string; label: string; site?: string }>>('parking_devices?enabled=eq.true&select=role,label,site&key_hash=eq.' + digest))[0]
       if (!device) { deviceCache.delete(digest); return reply({ error: 'This setup code is invalid or revoked.' }, 401) }
       if (!cached || cached.device !== device) deviceCache.set(digest, { device, at: Date.now() })
       role = device.role
       deviceLabel = device.label
+      if (role !== 'owner' && device.site) where = device.site
     }
+    // The Owner works on one site at a time and says which. A gate cannot choose: its POS belongs to one site.
+    if (role === 'owner' && body.site !== undefined) {
+      if (typeof body.site !== 'string' || !(await siteCodes()).includes(body.site)) return reply({ error: 'This site was not found.' }, 404)
+      where = body.site
+    }
+    return await at(where, async () => {
 
     // Gates locked by the Owner: only approved POS machines (device key) or signed-in accounts may use the gates.
     if (role === 'open' && await gatesLocked()) {
@@ -1085,7 +1137,25 @@ async function handle(request: Request): Promise<Response> {
       await database('parking_scans', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ path, read_plate: read, confirmed_plate: ticket.plate, ticket_id: ticketId }) })
       return reply({ result: { saved: true } })
     }
+    // All sites side by side, and a new one.
+    if (action === 'listSites') {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can see all sites.' }, 403)
+      const now = Date.now(), all = await everySite()
+      return reply({ result: all.map(s => summary(s.db, siteOf(s.db.settings), now)) })
+    }
+    if (action === 'addSite') {
+      if (role !== 'owner') return reply({ error: 'Only the Owner can add a site.' }, 403)
+      const [input] = args
+      if (!isObject(input) || !isText(input.name) || !isText(input.address) || !(input.mapUrl === undefined || isText(input.mapUrl)) || !Array.isArray(input.areas) || !Array.isArray(input.types)) return reply({ error: 'Check the details of the site.' }, 400)
+      codesCache.at = 0
+      const codes = await siteCodes(), code = Array.from({ length: 8 }, (_, i) => 'GA' + (i + 2)).find(c => !codes.includes(c)) ?? ''
+      const { db } = await state(), next = newSite(db, { ...db.staff.find(s => s.role === 'owner')!, name: signedIn?.app_metadata?.parking_label ?? 'Owner' }, code, input as unknown as SiteInput, Date.now())
+      await database('parking_site_runtime', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ site: code, db: next }) })
+      codesCache.at = 0
+      return reply({ result: { code } }, 201)
+    }
     if (action === 'setGateLock') {
+      if (site() !== HOME) return reply({ error: 'This site always needs approved POS machines.' }, 409)
       if (role !== 'owner') return reply({ error: 'Only the Owner can lock the gates.' }, 403)
       if (typeof args[0] !== 'boolean') return reply({ error: 'Choose on or off.' }, 400)
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -1147,6 +1217,7 @@ async function handle(request: Request): Promise<Response> {
         if (!updated.ok) throw new Error('Could not deactivate the POS account.')
         return reply({ result: true })
       }
+      if (site() !== HOME) return reply({ error: 'For this site, add a POS machine under POS devices.' }, 409)
       const [mobile, gate, label] = args
       if (!validMobile(mobile) || !isGate(gate) || typeof label !== 'string' || !label.trim() || label.trim().length > 80) {
         return reply({ error: 'Enter a valid mobile number, a gate and an operator name.' }, 400)
@@ -1172,13 +1243,13 @@ async function handle(request: Request): Promise<Response> {
         const code = randomToken()
         await database('parking_devices', {
           method: 'POST', headers: { Prefer: 'return=representation' },
-          body: JSON.stringify({ key_hash: await hashCode(code), role: gate, label: label.trim(), enabled: true }),
+          body: JSON.stringify({ key_hash: await hashCode(code), role: gate, label: label.trim(), enabled: true, site: site() }),
         })
         return reply({ result: { code } }, 201)
       }
       if (action === 'listDevices') {
         const rows = await database<Array<{ id: string; label: string; role: string; enabled: boolean; key_hash: string; pairing_expires_at: string | null }>>(
-          'parking_devices?select=id,label,role,enabled,key_hash,pairing_expires_at&order=role.asc,label.asc',
+          'parking_devices?select=id,label,role,enabled,key_hash,pairing_expires_at&order=role.asc,label.asc&site=eq.' + site(),
         )
         const now = new Date().toISOString()
         return reply({ result: rows.filter(row => !row.pairing_expires_at || row.pairing_expires_at > now)
@@ -1244,7 +1315,7 @@ async function handle(request: Request): Promise<Response> {
       const live = db.tickets.filter(liveMatch)
       try {
         const filter = action === 'vehicleHistory' ? 'plate=eq.' + encodeURIComponent(plateQ) : 'or=(plate.like.*' + plateQ + '*,id.like.*' + q + '*)'
-        const rows = await database<Array<{ data: parking.Ticket }>>('parking_ticket_history?select=data&order=entry_at.desc&limit=200&' + filter)
+        const rows = await database<Array<{ data: parking.Ticket }>>('parking_ticket_history?select=data&order=entry_at.desc&limit=200&site=eq.' + site() + '&' + filter)
         const byId = new Map(rows.map(r => [r.data.id, r.data]))
         for (const t of live) byId.set(t.id, t) // the live copy is the newest
         return reply({ result: [...byId.values()].sort((a, b) => b.entryAt - a.entryAt).slice(0, 200), source: 'history' })
@@ -1374,6 +1445,7 @@ async function handle(request: Request): Promise<Response> {
       if (saved) return reply({ result, snapshot: publishState(saved, role) })
     }
     return reply({ error: 'Another gate changed the records. Refresh and try again.' }, 409)
+    })
   } catch (error) {
     if (error instanceof RazorpayServiceError) return reply({ error: error.message }, 500)
     if (error instanceof SyntaxError) return reply({ error: 'Invalid JSON.' }, 400)

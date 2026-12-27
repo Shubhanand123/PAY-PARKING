@@ -14,11 +14,15 @@ import { Customers, FreeVehicles, OfflineChecks, TicketPaper } from './OwnerExtr
 import { Complaints, ComplaintsCard, DayClosing, Reports, VehicleVisits } from './OwnerCare'
 import { historyTickets } from './care-api'
 import { Passes } from './OwnerPasses'
+import { AllSites, AreasEditor, SiteBar, WebsiteSite } from './OwnerSites'
+import { badAreas, goodMap, HOME, isBus, siteOf, spacesOf } from './sites'
 
 type Tab = 'overview' | 'tickets' | 'customers' | 'complaints' | 'closing' | 'reports' | 'passes' | 'free' | 'audit' | 'rates' | 'settings' | 'devices'
 
+let lastTab: Tab = 'overview' // kept when the Owner changes the site
 export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, bad?: boolean) => void }) {
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>(lastTab), [all, setAll] = useState(false)
+  useEffect(() => { lastTab = tab }, [tab])
   const [complaint, setComplaint] = useState<string>()
   const [ticketQ, setTicketQ] = useState<string>()
   const openComplaint = (id?: string) => { setComplaint(id); setTab('complaints') }
@@ -28,6 +32,8 @@ export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string,
   if (apiEnabled) tabs.push(['devices', 'POS devices', 'key'])
   return (
     <div className="owner">
+      <SiteBar db={db} all={all} setAll={setAll} toast={toast} />
+      {all ? <AllSites done={() => { setAll(false); window.scrollTo(0, 0) }} toast={toast} /> : <>
       <nav className="tabs" aria-label="Owner sections">
         {tabs.map(([k, l, i]) => <button key={k} className={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)} aria-current={tab === k}><Ico n={i} size={18} />{l}</button>)}
       </nav>
@@ -42,9 +48,9 @@ export function Owner({ db, me, toast }: { db: DB; me: Staff; toast: (m: string,
       {tab === 'free' && <FreeVehicles db={db} me={me} toast={toast} />}
       {tab === 'audit' && <AuditLog db={db} />}
       {tab === 'rates' && <Rates db={db} me={me} toast={toast} />}
-      {tab === 'devices' && <div className="stack"><GateLockCard db={db} toast={toast} /><DevicesTab toast={toast} />{!openAccess && <><OwnerAccessTab toast={toast} /><AccountsTab toast={toast} /></>}</div>}
+      {tab === 'devices' && <div className="stack">{siteOf(db.settings) === HOME && <GateLockCard db={db} toast={toast} />}<DevicesTab site={db.settings.siteName} toast={toast} />{!openAccess && siteOf(db.settings) === HOME && <><OwnerAccessTab toast={toast} /><AccountsTab toast={toast} /></>}</div>}
       {tab === 'settings' && <SettingsTab db={db} me={me} toast={toast} />}
-      </div>
+      </div></>}
     </div>
   )
 }
@@ -75,7 +81,8 @@ function Overview({ db, live }: { db: DB; live?: ReactNode }) {
     const openRunning = inside.reduce((a, t) => a + billNow(db, t, now).duePaise, 0)
     return { inside, tIn, tOut, cash, online, cancels, avg, lostSlip, reprints, receiptReprints, freeToday, waivedToday, daily, hours, byCat, longStay, openRunning }
   }, [db, now, today])
-  const cap = db.settings.capacity
+  const carSpaces = spacesOf(db.settings.areas, 'car'), busSpaces = spacesOf(db.settings.areas, 'bus'), buses = s.inside.filter(t => isBus(db, t.category)).length
+  const cap = db.settings.capacity || carSpaces + busSpaces
   const occ = cap ? s.inside.length / cap : 0
 
   const needs = s.longStay.length > 0 || s.cancels > 3
@@ -95,6 +102,8 @@ function Overview({ db, live }: { db: DB; live?: ReactNode }) {
       </div>
       {/* 2. Small numbers */}
       <div className="ov-chips">
+        {carSpaces > 0 && <span><Ico n="car" size={16} />Car spaces free <b className="num">{Math.max(0, carSpaces - s.inside.length + buses)} of {carSpaces}</b></span>}
+        {busSpaces > 0 && <span><Ico n="truck" size={16} />Bus bays free <b className="num">{Math.max(0, busSpaces - buses)} of {busSpaces}</b></span>}
         <span><Ico n="rupee" size={16} />Due from inside <b className="num">{rupees(s.openRunning)}</b></span>
         <span><Ico n="clock" size={16} />Average stay <b className="num">{s.avg ? dur(s.avg) : '–'}</b></span>
         <span><Ico n="check" size={16} />Free exits <b className="num">{s.freeToday.length}</b></span>
@@ -472,16 +481,21 @@ function SettingsTab({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, 
             <input className="field small-field" type={k === 'grievanceEmail' ? 'email' : k === 'grievancePhone' ? 'tel' : 'text'} maxLength={120} value={s[k] ?? ''} onChange={e => setS({ ...s, [k]: e.target.value })} /></label>)}
         </div>
       </div>
-      <div className="card stack">
+      {!s.areas?.length && <div className="card stack">
         <label className="toggle"><input type="checkbox" checked={s.capacity > 0} onChange={e => setS({ ...s, capacity: e.target.checked ? (db.settings.capacity || 100) : 0 })} /><span className="tg-ui" /><span><b>Track number of parking spaces</b><br /><span className="muted small">Off: the dashboard shows only how many vehicles are inside, with no total or % full.</span></span></label>
         {s.capacity > 0 && f('capacity', 'Total spaces', 'number')}
+      </div>}
+      <div className="card stack">
+        <h2>Floors and yards</h2>
+        <AreasEditor areas={s.areas ?? []} set={areas => setS({ ...s, areas: areas.length ? areas : undefined })} />
       </div>
-      <button className="btn btn-primary" disabled={!changed || saving || !gstOk} onClick={async () => {
+      <WebsiteSite s={s} set={setS} />
+      <button className="btn btn-primary" disabled={!changed || saving || !gstOk || badAreas(s.areas ?? []) || Boolean(s.mapUrl && !goodMap(s.mapUrl))} onClick={async () => {
         setSaving(true)
         saveStart()
         try {
           const tidy = (v?: string) => v?.trim() ? v.trim() : undefined
-          await saveSettings(me.id, { ...s, gstin: s.gstin ? s.gstin : undefined, grievanceName: tidy(s.grievanceName), grievancePhone: tidy(s.grievancePhone), grievanceEmail: tidy(s.grievanceEmail) })
+          await saveSettings(me.id, { ...s, mapUrl: tidy(s.mapUrl), gstin: s.gstin ? s.gstin : undefined, grievanceName: tidy(s.grievanceName), grievancePhone: tidy(s.grievancePhone), grievanceEmail: tidy(s.grievanceEmail) })
           saveEnd(true, 'Saved')
           toast('Parking settings saved')
         } catch (error) {
@@ -504,7 +518,7 @@ type ParkingDevice = {
   pending: boolean
 }
 
-function DevicesTab({ toast }: { toast: (message: string, bad?: boolean) => void }) {
+function DevicesTab({ site, toast }: { site: string; toast: (message: string, bad?: boolean) => void }) {
   const [devices, setDevices] = useState<ParkingDevice[]>()
   const [selected, setSelected] = useState<ParkingDevice>()
   const [busy, setBusy] = useState(false)
@@ -550,8 +564,8 @@ function DevicesTab({ toast }: { toast: (message: string, bad?: boolean) => void
   }
 
   return <section className="card stack" aria-labelledby="devices-title">
-    <h2 id="devices-title">POS machines</h2>
-    <p className="muted small">Add each POS once. Then, on that POS, open PARKER and tap <b>Scan setup QR</b> (or open the link on it). Its offline tickets and any problems show under this name.</p>
+    <h2 id="devices-title">POS machines at {site}</h2>
+    <p className="muted small">Add each POS once. Then, on that POS, open PARKER and tap <b>Scan setup QR</b> (or open the link on it). It works only for {site}. Its offline tickets and any problems show under this name.</p>
     <form className="stack" onSubmit={event => void createDeviceLink(event)}>
       <label className="setf"><span className="lbl">POS name</span>
         <input className="field small-field" maxLength={80} value={deviceName} onChange={event => setDeviceName(event.target.value)} placeholder="e.g. Gate 1 Entry" required />

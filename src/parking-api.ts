@@ -30,8 +30,12 @@ export class ParkingApiError extends Error {
   }
 }
 
-export type Snapshot = { db: DB; role: 'entry' | 'exit' | 'both' | 'owner' | 'open'; version: number }
+export type Snapshot = { db: DB; role: 'entry' | 'exit' | 'both' | 'owner' | 'open'; version: number; site?: string }
 let version = -1
+// The site the Owner is looking at. A POS never chooses: the server knows its site.
+const SITE_KEY = 'parker-site'
+export const ownerSite = () => localStorage.getItem(SITE_KEY) ?? 'GA1'
+export const setOwnerSite = (code: string) => { if (code === 'GA1') localStorage.removeItem(SITE_KEY); else localStorage.setItem(SITE_KEY, code) }
 
 // ---------- offline: saved copy of the records + work waiting to be sent ----------
 const SNAP_KEY = 'parkar-snapshot', OUTBOX_KEY = 'parkar-outbox', DEVICE_KEY = 'parkar-device', COUNT_KEY = 'parkar-offline-count'
@@ -80,19 +84,25 @@ let lastSnapText = ''
 export type PaymentEndpoint = 'create-order' | 'verify-payment' | 'check-payment' | 'switch-to-cash'
 type ParkingResponse = { snapshot?: Snapshot }
 
-async function requestParking<T extends ParkingResponse>(body: unknown, setupKey?: string, subroute?: PaymentEndpoint): Promise<T> {
+async function requestParking<T extends ParkingResponse>(body: Record<string, unknown>, setupKey?: string, subroute?: PaymentEndpoint, to?: string): Promise<T> {
   // Owner signed in: send the Owner's session. Otherwise an approved POS sends its device key; open gates send nothing.
   const session = setupKey !== undefined ? null : await getSession()
   const key = setupKey ?? (session ? '' : deviceKey())
-  const endpoint = import.meta.env.VITE_PARKING_API.replace(/\/$/, '')
+  const endpoint = import.meta.env.VITE_PARKING_API.replace(/\/$/, ''), asked = to ?? ownerSite()
   const response = await fetch(endpoint + (subroute ? '/' + subroute : ''), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}), ...(key ? { 'X-Device-Key': key } : {}) },
-    body: JSON.stringify(body),
+    body: JSON.stringify(asked === 'GA1' ? body : { ...body, site: asked }),
     signal: AbortSignal.timeout(12000),
   })
   const data = await response.json().catch(() => { throw new ParkingApiError('Parking server unavailable. Please retry.', response.status) })
+  if (response.status === 404 && data.error === 'This site was not found.') setOwnerSite('GA1')
   if (!response.ok) throw new ParkingApiError(data.error ?? 'Parking server unavailable.', response.status)
+  if (to) setOwnerSite(to)
+  const from = data.snapshot?.site ?? 'GA1'
+  // The Owner has moved to another site meanwhile: this answer is about the site shown before.
+  if (data.snapshot?.role === 'owner' && from !== ownerSite()) return data as T
+  if (data.snapshot && from !== (serverSnapshot?.site ?? 'GA1')) { version = -1; lastSnapText = '' } // each site counts its own versions
   if (data.snapshot && data.snapshot.version >= version) {
     version = data.snapshot.version
     // Most polls bring back exactly the same records: then nothing is redrawn, so the screen stays smooth.
@@ -106,6 +116,9 @@ async function requestParking<T extends ParkingResponse>(body: unknown, setupKey
   }
   return data as T
 }
+
+/** Show another site: its records are here before the page changes, so nothing is ever saved to the wrong one. */
+export const openSite = (code: string) => requestParking({ action: 'snapshot', args: [] }, undefined, undefined, code)
 
 export function callParking<T>(action: string, args: unknown[] = [], setupKey?: string) {
   return requestParking<ParkingResponse & { result: T; db?: DB }>({ action, args }, action === 'customer' ? '' : setupKey)

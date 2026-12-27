@@ -1,6 +1,6 @@
 // The customer website: what is open, who is signed in, and what happens after login.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AccountView, SiteInfo } from '../account'
+import type { AccountView, SitesInfo } from '../account'
 import { tokenIn, type Api, type Person, type Plans } from './data'
 import { Floor } from './Floor'
 import { NOTHING, plate, clock, Site, useMedia, type Act, type Ctx, type Sheet } from './parts'
@@ -14,7 +14,7 @@ const takeNext = (): Sheet | null => { try { const s = sessionStorage.getItem(NE
 const slipInAddress = () => { const token = tokenIn(location.hash); return token ? { k: 'bill', token } as Sheet : null }
 
 export function Web({ api }: { api: Api }) {
-  const [info, setInfo] = useState<SiteInfo | null>(null), [person, setPerson] = useState<Person | null>(null), [account, setAcc] = useState<AccountView>(NOTHING), [plans, setPlans] = useState(EMPTY)
+  const [all, setInfo] = useState<SitesInfo | null>(null), [code, pick] = useState(''), sites = useMemo(() => all ? all.sites ?? [all] : [], [all]), info = sites.find(s => s.code === code) ?? sites[0] ?? null, [person, setPerson] = useState<Person | null>(null), [account, setAcc] = useState<AccountView>(NOTHING), [plans, setPlans] = useState(EMPTY)
   const [sheet, setSheet] = useState<Sheet | null>(slipInAddress), [note, setNote] = useState(''), phone = useMedia('(max-width:700px)'), dlg = useRef<HTMLDialogElement>(null), known = useRef<Set<string>>(undefined), paying = useRef(false)
   const close = useCallback(() => { setSheet(null); if (tokenIn(location.hash)) history.replaceState(null, '', location.pathname + location.search) }, [])
   const setAccount = useCallback((a: AccountView) => {
@@ -70,8 +70,8 @@ export function Web({ api }: { api: Api }) {
         default: return setSheet({ k: a })
       }
     }
-    return { api, info, person, account, plans, act, open: setSheet, close, login, setAccount, setPlans, say: setNote }
-  }, [api, info, person, account, plans, close, setAccount])
+    return { api, info, sites, pick, person, account, plans, act, open: setSheet, close, login, setAccount, setPlans, say: setNote }
+  }, [api, info, sites, person, account, plans, close, setAccount])
 
   return <Site value={ctx}>
     {api.sample && <div className="demo"><span>Sample, not live</span>{!person && <button onClick={() => { close(); api.sample!.fill(); scrollTo(0, 0) }}>See after login</button>}{person && <button onClick={() => { close(); api.sample!.arrive(); void api.account().then(setAccount); scrollTo(0, 0) }}>My car comes in</button>}<button onClick={() => { close(); api.sample!.reset(); scrollTo(0, 0) }}>Start again</button></div>}

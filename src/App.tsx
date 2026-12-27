@@ -267,7 +267,7 @@ function ParkingApp({ db, role: given, signOut, offline = false }: { db: DB; rol
       <main className="content">
         {view === 'entry' && <Entry db={db} me={me} toast={say} onFlow={setFlow} />}
         {view === 'exit' && <Exit db={db} me={me} toast={say} onFlow={setFlow} />}
-        {view === 'owner' && <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Opening the dashboard…</p>}><Owner db={db} me={me} toast={say} /></Suspense>}
+        {view === 'owner' && <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Opening the dashboard…</p>}><Owner key={db.settings.siteCode ?? 'GA1'} db={db} me={me} toast={say} /></Suspense>}
       </main>
       {toast && <Toast msg={toast.m} tone={toast.bad ? 'bad' : 'ok'} onDone={done} />}
       {testBuild && <TestBar />}

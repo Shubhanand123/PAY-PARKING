@@ -8,7 +8,8 @@ const urls = import.meta.glob<string>('./img/*.{webp,svg}', { eager: true, query
 export const img = (n: string) => urls[`./img/${n}`]
 // top view pictures, with the length each one covers in metres
 const LEN: Record<string, number> = { bike: 2.4, auto: 3.2, car: 4.8, suv: 5.2, van: 5.4, truck: 7.2, bus: 11.6 }
-const shape = (category: string) => category in LEN ? category : 'car'
+/** The type "Bus" has the id "truck" in the records (it was a truck once), so it gets the picture of a bus. */
+const shape = (category: string) => category === 'truck' ? 'bus' : category in LEN ? category : 'car'
 export const Ride = ({ c }: { c: string }) => <img className="ride" style={{ '--len': LEN[shape(c)] } as React.CSSProperties} src={img(`v_${shape(c)}.webp`)} alt="" />
 export const Side = ({ c }: { c: string }) => <img src={img(`q_${shape(c)}.webp`)} width="720" height="448" alt="" />
 
@@ -33,7 +34,10 @@ export type Sheet =
   | { k: 'lost' } | { k: 'help' } | { k: 'privacy' } | { k: 'delete' }
 export type Act = 'top' | 'my' | 'rates' | 'care' | 'cars' | 'scan' | 'scanadd' | 'login' | 'logout' | 'add' | 'book' | 'pass' | 'complain' | 'complaints' | 'lost' | 'help' | 'privacy' | 'delete'
 export type Ctx = {
-  api: Api; info: SiteInfo | null; person: Person | null; account: AccountView; plans: Plans
+  api: Api
+  /** The site they look at now (the first one until they pick), and all sites open to customers. */
+  info: SiteInfo | null; sites: SiteInfo[]; pick: (code: string) => void
+  person: Person | null; account: AccountView; plans: Plans
   act: (a: Act) => void; open: (s: Sheet) => void; close: () => void; login: (why: string, next: Sheet) => void
   setAccount: (a: AccountView) => void; setPlans: (p: Plans) => void; say: (text: string) => void
 }
@@ -68,11 +72,21 @@ export const plate = prettyPlate, rs = rupees
 export const cost = (hours: number, r: Rate) => charge(hours * 60, r, 0).total
 export const daysLeft = (till: number) => Math.max(0, Math.ceil((till - Date.now()) / 864e5))
 export const passOf = (p: Plans, plateNo: string) => p.passes.find(x => x.plate === plateNo && x.till > Date.now())
-export const look = (p: Pass) => ({ plate: plate(p.plate), category: p.category, name: p.name, till: p.till, no: p.no, daysLeft: daysLeft(p.till) })
+export { shape }
+export const look = (p: Pass) => ({ plate: plate(p.plate), category: shape(p.category), name: p.name, till: p.till, no: p.no, daysLeft: daysLeft(p.till) })
 export const STEPS = ['New', 'In progress', 'Resolved']
 export const stepOf = (s: string) => s === 'new' ? 0 : s === 'open' ? 1 : 2
 /** What the Owner has opened: passes with a price, vehicle types with spaces for booking. */
-export const useOpen = () => { const { info, plans } = useSite(); return { pass: Boolean(info?.passes?.length), book: Boolean(info?.booking?.length), hasPass: plans.passes.length > 0, hasBooking: plans.bookings.length > 0 } }
+export const useOpen = () => { const { sites, plans } = useSite(); return { pass: sites.some(s => s.passes.length), book: sites.some(s => s.booking.length), hasPass: plans.passes.length > 0, hasBooking: plans.bookings.length > 0 } }
+/** Every vehicle type that some site takes. */
+export const typesOf = (sites: SiteInfo[]) => [...new Map(sites.flatMap(s => s.rates).map(r => [r.id, r.name]))].map(([id, name]) => ({ id, name }))
+/** "462 cars, 20 buses", or nothing when the site has not told its size. */
+export const sizeOf = (s: SiteInfo) => [s.carSpaces && `${s.carSpaces} cars`, s.busSpaces && `${s.busSpaces} buses`].filter(Boolean).join(', ')
+/** Which site the prices are for. Nothing to choose while there is one site. */
+export function SiteTabs() {
+  const { info, sites, pick } = useSite()
+  return sites.length > 1 && <div className="pickv sitesw" role="group" aria-label="Parking site">{sites.map(s => <button key={s.code} aria-pressed={s.code === info?.code} onClick={() => pick(s.code)}>{s.siteName}</button>)}</div>
+}
 /** The lowest price of a pass, for "from". */
 export const fromPrice = (p: SiteInfo['passes'][number]) => Math.min(...Object.values(p.prices))
 export const firstName = (p: Person) => p.name.split(/\s+/)[0].slice(0, 16)
