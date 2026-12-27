@@ -1,6 +1,7 @@
 // Several parking sites (owner, 27 Dec 2026): Calangute, MLCP and more to come. Each site has its own records:
 // rates, tickets, gates, passes and booking spaces. One Owner and one customer account see all of them.
 // The first site is GA1; its code is not written into older records, so "no code" always means GA1.
+import { insideNow, kindOf } from './spaces.ts'
 import { istDay, log, Refused, seed, type Area, type DB, type Staff } from './engine.ts'
 
 export const HOME = 'GA1'
@@ -9,7 +10,7 @@ export const SITE_RE = /^GA[1-9]$/
 export const siteOf = (x: { siteCode?: string }) => x.siteCode ?? HOME
 
 export const badAreas = (v: unknown) => !Array.isArray(v) || v.length > 20 || v.some(a => !a || typeof a !== 'object' || Object.keys(a).length !== 3
-  || typeof a.name !== 'string' || !a.name.trim() || a.name.length > 60 || (a.kind !== 'car' && a.kind !== 'bus') || !Number.isInteger(a.spaces) || a.spaces < 0 || a.spaces > 5000)
+  || typeof a.name !== 'string' || !a.name.trim() || a.name.length > 60 || !['car', 'bus', 'bike'].includes(a.kind) || !Number.isInteger(a.spaces) || a.spaces < 0 || a.spaces > 5000)
 /** Only a link to a map, so a wrong paste cannot send customers to another website. */
 export const goodMap = (v: unknown) => typeof v === 'string' && v.length <= 400 && /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.|maps\.)?google\.(com|co\.in)\/maps|maps\.google\.com)([/?]|$)/.test(v)
 export const spacesOf = (areas: Area[] | undefined, kind: Area['kind']) => (areas ?? []).filter(a => a.kind === kind).reduce((n, a) => n + a.spaces, 0)
@@ -36,14 +37,13 @@ export function newSite(from: DB, s: Staff, code: string, input: SiteInput, now:
   return db
 }
 
-export type SiteSummary = { code: string; name: string; hidden: boolean; inside: number; cars: number; buses: number; carSpaces: number; busSpaces: number; entries: number; cashPaise: number; onlinePaise: number }
+export type SiteSummary = { code: string; name: string; hidden: boolean; inside: number; cars: number; buses: number; bikes: number; carSpaces: number; busSpaces: number; bikeSpaces: number; entries: number; cashPaise: number; onlinePaise: number }
 /** One line of the Owner's "All sites" table. */
 export function summary(db: DB, code: string, now: number): SiteSummary {
-  const day = istDay(now), inside = db.tickets.filter(t => t.status === 'inside' || t.status === 'paid'), buses = inside.filter(t => isBus(db, t.category)).length
+  const day = istDay(now), inside = db.tickets.filter(t => t.status === 'inside' || t.status === 'paid')
   const pays = db.payments.filter(p => istDay(p.at) === day), sum = (m: string) => pays.filter(p => p.method === m).reduce((n, p) => n + p.amountPaise, 0)
-  return { code, name: db.settings.siteName, hidden: Boolean(db.settings.hidden), inside: inside.length, cars: inside.length - buses, buses,
-    carSpaces: spacesOf(db.settings.areas, 'car') || db.settings.capacity, busSpaces: spacesOf(db.settings.areas, 'bus'),
+  return { code, name: db.settings.siteName, hidden: Boolean(db.settings.hidden), inside: inside.length, cars: insideNow(db, 'car'), buses: insideNow(db, 'bus'), bikes: insideNow(db, 'bike'),
+    carSpaces: spacesOf(db.settings.areas, 'car') || db.settings.capacity, busSpaces: spacesOf(db.settings.areas, 'bus'), bikeSpaces: spacesOf(db.settings.areas, 'bike'),
     entries: db.tickets.filter(t => istDay(t.entryAt) === day).length, cashPaise: sum('cash'), onlinePaise: sum('razorpay') }
 }
-/** The "Bus" type has the id "truck" in the live records. */
-export const isBus = (db: DB, category: string) => /bus/i.test(db.categories.find(c => c.id === category)?.name ?? '') && !/mini/i.test(db.categories.find(c => c.id === category)?.name ?? '')
+export const isBus = (db: DB, category: string) => kindOf(db, category) === 'bus'

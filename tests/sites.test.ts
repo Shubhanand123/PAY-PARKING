@@ -12,7 +12,7 @@ const boss = (db: DB) => db.staff.find(s => s.role === 'owner')!
 test('sites: a new site copies the rates once, has its own numbers, and is hidden until shown', () => {
   const home = seed(false), db = newSite(home, boss(home), 'GA2', input, 1)
   assert.equal(spacesOf(db.settings.areas, 'car'), 462); assert.equal(spacesOf(db.settings.areas, 'bus'), 20)
-  assert.equal(db.passPrices, undefined); assert.equal(db.bookingSpaces, undefined)
+  assert.equal(db.passPrices, undefined); assert.equal(db.bookingOpen, undefined)
   assert.deepEqual(db.tariffs[0].rates, home.tariffs.at(-1)!.rates)
   db.tariffs[0].rates.car.firstPaise += 1000; assert.notEqual(db.tariffs[0].rates.car.firstPaise, home.tariffs.at(-1)!.rates.car.firstPaise, 'rates are apart')
   const a = runAction(home, 'ravi', createEntry, 'GA07AB1234', 'car', 0).ticket, b = runAction(db, 'ravi', createEntry, 'GA07AB1234', 'car', 0).ticket
@@ -34,7 +34,7 @@ test('sites: only the Owner adds one, and wrong input is refused', () => {
 
 test('server: a pass and a booking at the second site stay there, and each POS works on its own site', async () => {
   const home = seed(false), mlcp = newSite(home, boss(home), 'GA2', input, 1); mlcp.settings.hidden = false
-  for (const db of [home, mlcp]) { db.passPrices = { m: { car: 199900 } }; db.bookingSpaces = { car: 5 } }
+  for (const db of [home, mlcp]) { db.passPrices = { m: { car: 199900 } }; db.settings.areas ??= [{ name: 'Yard', kind: 'car', spaces: 10 }]; db.bookingOpen = ['car'] }
   mlcp.tariffs[0].rates.car.firstPaise += 1000; mlcp.passPrices!.m.car = 249900
   const store: Record<string, { db: DB; version: number }> = { GA1: { db: home, version: 1 }, GA2: { db: mlcp, version: 1 } }
   type Row = Record<string, any>
@@ -53,6 +53,8 @@ test('server: a pass and a booking at the second site stay there, and each POS w
       return Response.json([structuredClone(store[code])])
     }
     if (path === '/rest/v1/rpc/parking_site_of') return Response.json(JSON.stringify(mlcp.tickets).includes('zzz') ? 'GA2' : null)
+    if (path === '/rest/v1/parking_devices' && method === 'PATCH') { devices.filter(d => d.key_hash === q('key_hash')).forEach(d => Object.assign(d, body)); return Response.json([{}]) }
+    if (path === '/rest/v1/parking_devices' && !q('key_hash')) return Response.json(devices.filter(d => d.site === q('site')))
     if (path === '/rest/v1/parking_devices') return Response.json(devices.filter(d => d.key_hash === q('key_hash')))
     if (path === '/auth/v1/user') return new Headers(options?.headers).get('Authorization') === 'Bearer asha' ? Response.json({ id: user, app_metadata: {} }) : new Response('{}', { status: 401 })
     if (path === '/rest/v1/customer_cars') return Response.json([{ user_id: user, plate: 'GA07AB1234', category: 'car', state: 'typed', since: 0 }])
@@ -79,6 +81,13 @@ test('server: a pass and a booking at the second site stay there, and each POS w
   const paid = await asha('myPaid', buy.body.result.order.id, 'pay_1'); assert.equal(paid.status, 200, JSON.stringify(paid.body))
   assert.equal(paid.body.result.plans.passes[0].site, 'MLCP')
   assert.equal(store.GA1.db.passes?.length ?? 0, 0); assert.equal(store.GA2.db.passes!.length, 1); assert.match(store.GA2.db.passes![0].no, /^SKC-P2-/)
+
+  // Spaces left to book: half of the free ones, for each site. A POS calling makes the site "connected".
+  const now = Date.now(), ask = (site: string, at: number) => send({}, { action: 'bookingLeft', args: [site, 'car', at, 4] })
+  assert.deepEqual((await ask('GA2', now + 9 * 3600_000)).body.result, { left: 115 }, 'no POS yet: a quarter of 462')
+  assert.deepEqual((await ask('GA2', now + 3600_000)).body.result, { left: 0, why: 'blind' })
+  assert.equal((await ask('GA9', now)).status, 400); assert.equal((await send({}, { action: 'bookingLeft', args: ['GA2', 'truck', now, 4] })).status, 409)
+  await send({ 'X-Device-Key': key }, { action: 'snapshot', args: [] }); assert.ok((devices[0] as Row).last_seen, 'the POS is remembered')
 
   store.GA2.db.settings.hidden = true
   assert.ok((await asha('myBuy', 'GA07AB1234', 'm', 'tyre', 249900, 'GA2')).status >= 400, 'a hidden site sells nothing')

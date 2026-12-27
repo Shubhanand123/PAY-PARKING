@@ -42,9 +42,9 @@ export function AllSites({ done, toast }: { done: () => void; toast: Toast }) {
     <div className="card">
       <h2>All sites today</h2>
       {error ? <p role="alert">{error}</p> : !sites.length ? <p role="status">Loading…</p> : <div className="table-card"><table className="tbl">
-        <thead><tr><th>Site</th><th>Cars inside</th><th>Buses inside</th><th>Entries</th><th>Cash</th><th>UPI</th><th>Total</th></tr></thead>
-        <tbody>{sites.map(s => <tr key={s.code}><td><button className="link" onClick={() => void open(s.code)}>{s.name}</button> <span className="muted small">{s.code}</span> {s.hidden && <Pill tone="mute">Not on website</Pill>}</td><td className="num">{spaces(s.cars, s.carSpaces)}</td><td className="num">{spaces(s.buses, s.busSpaces)}</td><td className="num">{s.entries}</td><td className="num">{rupees(s.cashPaise)}</td><td className="num">{rupees(s.onlinePaise)}</td><td className="num"><b>{rupees(s.cashPaise + s.onlinePaise)}</b></td></tr>)}</tbody>
-        {sites.length > 1 && <tfoot><tr><th>Together</th><th className="num">{sum(s => s.cars)}</th><th className="num">{sum(s => s.buses)}</th><th className="num">{sum(s => s.entries)}</th><th className="num">{rupees(sum(s => s.cashPaise))}</th><th className="num">{rupees(sum(s => s.onlinePaise))}</th><th className="num">{rupees(sum(s => s.cashPaise + s.onlinePaise))}</th></tr></tfoot>}
+        <thead><tr><th>Site</th><th>Cars inside</th><th>Buses inside</th><th>Two-wheelers inside</th><th>Entries</th><th>Cash</th><th>UPI</th><th>Total</th></tr></thead>
+        <tbody>{sites.map(s => <tr key={s.code}><td><button className="link" onClick={() => void open(s.code)}>{s.name}</button> <span className="muted small">{s.code}</span> {s.hidden && <Pill tone="mute">Not on website</Pill>}</td><td className="num">{spaces(s.cars, s.carSpaces)}</td><td className="num">{spaces(s.buses, s.busSpaces)}</td><td className="num">{spaces(s.bikes, s.bikeSpaces)}</td><td className="num">{s.entries}</td><td className="num">{rupees(s.cashPaise)}</td><td className="num">{rupees(s.onlinePaise)}</td><td className="num"><b>{rupees(s.cashPaise + s.onlinePaise)}</b></td></tr>)}</tbody>
+        {sites.length > 1 && <tfoot><tr><th>Together</th><th className="num">{sum(s => s.cars)}</th><th className="num">{sum(s => s.buses)}</th><th className="num">{sum(s => s.bikes)}</th><th className="num">{sum(s => s.entries)}</th><th className="num">{rupees(sum(s => s.cashPaise))}</th><th className="num">{rupees(sum(s => s.onlinePaise))}</th><th className="num">{rupees(sum(s => s.cashPaise + s.onlinePaise))}</th></tr></tfoot>}
       </table></div>}
       <p className="muted small">Each site has its own rates, tickets, POS machines, passes and booking. Open a site to change them.</p>
     </div>
@@ -84,12 +84,12 @@ export function AreasEditor({ areas, set }: { areas: Area[]; set: (a: Area[]) =>
   return <div className="stack">
     {areas.map((a, i) => <div className="arearow" key={i}>
       <input className="field small-field" aria-label="Name" maxLength={60} value={a.name} placeholder="e.g. 1st floor" onChange={e => put(i, { name: e.target.value })} />
-      <select className="field small-field" aria-label="For" value={a.kind} onChange={e => put(i, { kind: e.target.value as Area['kind'] })}><option value="car">Cars</option><option value="bus">Buses</option></select>
+      <select className="field small-field" aria-label="For" value={a.kind} onChange={e => put(i, { kind: e.target.value as Area['kind'] })}><option value="car">Cars</option><option value="bus">Buses</option><option value="bike">Two-wheelers</option></select>
       <input className="field small-field" aria-label="Spaces" type="number" min={0} max={5000} inputMode="numeric" value={a.spaces || ''} placeholder="0" onChange={e => put(i, { spaces: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
       <button type="button" className="btn btn-ghost fit" aria-label={`Remove ${a.name || 'this row'}`} onClick={() => set(areas.filter((_, n) => n !== i))}><Ico n="x" size={18} /></button>
     </div>)}
     <div className="toolbar"><button type="button" className="btn btn-ghost fit" disabled={areas.length > 19} onClick={() => set([...areas, { name: '', kind: 'car', spaces: 0 }])}>Add a floor or yard</button>
-      {areas.length > 0 && <span>Total <b className="num">{spacesOf(areas, 'car')}</b> cars, <b className="num">{spacesOf(areas, 'bus')}</b> buses</span>}</div>
+      {areas.length > 0 && <span>Total <b className="num">{spacesOf(areas, 'car')}</b> cars, <b className="num">{spacesOf(areas, 'bus')}</b> buses, <b className="num">{spacesOf(areas, 'bike')}</b> two-wheelers</span>}</div>
   </div>
 }
 

@@ -1,4 +1,5 @@
 // What the screens need, whoever answers: the server (live.ts) or the test copy with sample data (demo.ts).
+import type { Left } from '../../spaces'
 import type { DB } from '../../engine'
 import type { ComplaintInput } from '../../complaints'
 import type { AccountView, MyBooking, MyPass, SitesInfo } from '../account'
@@ -40,6 +41,8 @@ export interface Api {
 
   myPlans(): Promise<Plans>
   /** These two open the payment window. `paise` is the price on the screen: the server refuses any other. `site` is a site code. */
+  /** Spaces left to book for one vehicle type and time, counted live. */
+  left(site: string, type: string, at: number, hours: number): Promise<Left>
   book(site: string, plate: string, at: number, hours: number, paise: number): Promise<Bought>
   cancel(id: string): Promise<Plans>
   buy(site: string, plate: string, plan: string, design: Design, paise: number): Promise<Bought>

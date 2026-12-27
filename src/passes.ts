@@ -4,11 +4,12 @@
 //  * The vehicle number is the pass. A slip is still printed. Time inside the pass costs nothing; time before it
 //    starts or after it ends is charged at the normal rate.
 //  * A pass is for one vehicle type. Entered at the gate as another type, it does not count (a bike pass cannot park a bus).
-//  * Nothing is sold until the Owner has set its price (passes) or its number of spaces (bookings).
+//  * Nothing is sold until the Owner has set its price (passes) or opened booking for the type. How many can be booked: src/spaces.ts.
 //  * A booking is paid ahead. When that vehicle comes in, the money moves to its ticket as "paid in booking";
 //    only a longer stay is charged at the exit. Cancelled before its start time: the full amount goes back.
 import { activeTariff, charge, istDay, isSupportedPlateFormat, log, prettyPlate, Refused, rupees, uid, type DB, type Staff, type Ticket } from './engine.ts'
 import { passNumber } from './numbers.ts'
+import { BLIND_HOURS, kindOf, leftToBook, spacesFor, type PosState } from './spaces.ts'
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 export const PLANS = [{ id: 'w', name: '1 week', days: 7 }, { id: 'm', name: '1 month', days: 30 }, { id: 'q', name: '3 months', days: 90 }, { id: 'y', name: '1 year', days: 365 }] as const
@@ -42,11 +43,13 @@ export const setPassPrices = (db: DB, s: Staff, prices: PassPrices) => {
   const list = PLANS.flatMap(p => db.categories.filter(c => prices[p.id]?.[c.id]).map(c => `${c.name} ${p.name} ${rupees(prices[p.id][c.id])}`))
   log(db, s, 'settings', list.length ? `Pass prices: ${list.join(', ')}` : 'Pass sales are off')
 }
-/** vehicle type id -> spaces that may be booked at one time. 0: bookings are off for it. */
-export const setBookingSpaces = (db: DB, s: Staff, spaces: Record<string, number>) => {
-  owner(s); db.bookingSpaces = spaces
-  const list = db.categories.filter(c => spaces[c.id]).map(c => `${c.name} ${spaces[c.id]}`)
-  log(db, s, 'settings', list.length ? `Spaces for booking: ${list.join(', ')}` : 'Bookings are off')
+/** Vehicle types that can be booked. Empty: bookings are off. */
+export const setBookingOpen = (db: DB, s: Staff, types: string[]) => {
+  owner(s)
+  const list = db.categories.filter(c => types.includes(c.id)), none = list.find(c => !spacesFor(db, kindOf(db, c.id)))
+  if (none) throw new Refused(`Write the number of spaces for ${none.name} in Settings, Floors and yards, first.`)
+  db.bookingOpen = list.map(c => c.id)
+  log(db, s, 'settings', list.length ? `Booking is open for ${list.map(c => c.name).join(', ')}` : 'Bookings are off')
 }
 
 // ---------- the customer ----------
@@ -78,21 +81,17 @@ export function addPass(db: DB, s: Staff, o: { user: string; plate: string; cate
   return pass
 }
 
-/** Bookings that need a space of this type at some moment between `at` and `end`, at their busiest hour. */
-function busiest(db: DB, category: string, at: number, end: number) {
-  const all = (db.bookings ?? []).filter(b => b.category === category && b.status !== 'cancelled' && b.at < end && b.at + b.hours * HOUR > at)
-  return Math.max(0, ...[at, ...all.map(b => b.at)].filter(t => t >= at).map(t => all.filter(b => b.at <= t && b.at + b.hours * HOUR > t).length))
-}
-export function quoteBooking(db: DB, user: string, plate: string, category: string, at: number, hours: number, now: number) {
+export function quoteBooking(db: DB, user: string, plate: string, category: string, at: number, hours: number, now: number, pos: PosState = 'ok') {
   const rate = activeTariff(db, now).rates[category]
-  if (!db.bookingSpaces?.[category] || !rate) throw new Refused('Booking is not open for this vehicle type.')
+  if (!db.bookingOpen?.includes(category) || !rate) throw new Refused('Booking is not open for this vehicle type.')
   if (!isSupportedPlateFormat(plate)) throw new Refused('Check the vehicle number.')
   if (at < now) throw new Refused('This time has passed. Choose a later one.')
   if (at > midnight(now) + (BOOK_DAYS + 1) * DAY || !Number.isInteger(hours) || hours < 1 || hours > 24) throw new Refused(`Book up to ${BOOK_DAYS} days ahead, for 1 to 24 hours.`)
   if ((db.bookings ?? []).some(b => b.plate === plate && b.status === 'booked' && b.at + b.hours * HOUR > now && istDay(b.at) === istDay(at))) throw new Refused('This vehicle already has a booking that day.')
   if ((db.bookings ?? []).filter(b => b.user === user && b.status === 'booked' && b.at + b.hours * HOUR > now).length >= 5) throw new Refused('You already have 5 bookings.')
   const end = at + hours * HOUR
-  if (busiest(db, category, at, end) >= db.bookingSpaces[category]) throw new Refused('No space is left at this time. Choose another time.')
+  const { left, why } = leftToBook(db, category, at, hours, now, pos)
+  if (!left) throw new Refused(why === 'blind' ? `The gate is not connected now. Choose a time more than ${BLIND_HOURS} hours from now.` : 'No space is left at this time. Choose another time.')
   const o = outsidePass(db, { plate, category }, at, end)
   return { paise: o && o.minutes === 0 ? 0 : charge(hours * 60, rate, 0).total }
 }

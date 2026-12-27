@@ -15,7 +15,7 @@ export function gateView(db: DB, now: number): DB {
     || [t.entryAt, t.exitAt, t.cancelledAt, t.billedAt].some(at => typeof at === 'number' && at >= since)
   const tickets = db.tickets.filter(recent)
   const kept = new Set(tickets.map(t => t.id))
-  const { offlineIssues: _issues, passPrices: _p, bookingSpaces: _s, passSeq: _n, ...rest } = db
+  const { offlineIssues: _issues, passPrices: _p, bookingOpen: _s, passSeq: _n, ...rest } = db
   return {
     ...rest,
     ...forGates(db, now),

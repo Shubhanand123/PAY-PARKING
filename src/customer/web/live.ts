@@ -1,4 +1,5 @@
 // The real website: the parking server for everything, Supabase for the Google and Apple sign-in.
+import type { Left } from '../../spaces'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DB } from '../../engine'
 import type { AccountView, SitesInfo } from '../account'
@@ -85,6 +86,7 @@ export const api: Api = {
   removeAccount: async () => { await call('myDelete', [], true); await (await auth()).auth.signOut({ scope: 'local' }) },
 
   myPlans: () => plans('myPlans'),
+  left: async (site, type, at, hours) => (await call<Left>('bookingLeft', [site, type, at, hours])).result,
   book: (site, plate, at, hours, paise) => pay('myBook', 'Parking booking ' + plate, plate, at, hours, paise, site),
   buy: (site, plate, plan, design, paise) => pay('myBuy', 'Parking pass ' + plate, plate, plan, design, paise, site),
   cancel: id => plans('myCancel', id),

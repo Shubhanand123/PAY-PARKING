@@ -137,3 +137,14 @@ export function callParkingPayment<T extends object>(endpoint: PaymentEndpoint, 
   qrInFlight.set(key, request)
   return request
 }
+
+/** A POS or browser with gate access. lastSeen: when it last spoke to the server. */
+export type ParkingDevice = {
+  id: string
+  label: string
+  role: 'owner' | 'entry' | 'exit' | 'both'
+  enabled: boolean
+  current: boolean
+  pending: boolean
+  lastSeen?: string | null
+}

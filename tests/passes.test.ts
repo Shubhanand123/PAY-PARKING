@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addFreeVehicle, billFor, billNow, cancelTicket, createEntry, recordExit, runAction, seed, takeCash, type DB } from '../src/engine.ts'
-import { addBooking, addPass, bookingFor, cancelBooking, forGates, quoteBooking, quotePass, setBookingSpaces, setPassPrices } from '../src/passes.ts'
+import { addBooking, addPass, bookingFor, cancelBooking, forGates, quoteBooking, quotePass, setBookingOpen, setPassPrices } from '../src/passes.ts'
 import { gateView } from '../src/gate-view.ts'
 import { myPlans, siteInfo } from '../src/customer/account.ts'
 
 const HOUR = 3600_000, DAY = 24 * HOUR, P = 'GA07AB1234'
-const open = () => { const db = seed(false); runAction(db, 'owner', setPassPrices, { m: { car: 199900 }, w: { car: 79900 } }); runAction(db, 'owner', setBookingSpaces, { car: 1 }); return db }
+const open = () => { const db = seed(false); runAction(db, 'owner', setPassPrices, { m: { car: 199900 }, w: { car: 79900 } }); db.settings.areas = [{ name: 'Yard', kind: 'car', spaces: 2 }]; runAction(db, 'owner', setBookingOpen, ['car']); return db }
 const boss = (db: DB) => db.staff.find(s => s.role === 'owner')!
 const pass = (db: DB, now: number, extra = {}) => addPass(db, boss(db), { user: 'u1', plate: P, category: 'car', plan: 'm', design: 'tyre', paise: 199900, orderId: 'order_1', paymentId: 'pay_1', ...extra }, now)
 const enter = (db: DB, category = 'car', plate = P) => runAction(db, 'ravi', createEntry, plate, category, 0).ticket
@@ -84,7 +84,7 @@ test('booking: a car with a pass books without paying', () => {
 test('the gates never see who bought, the payment ids or the prices', () => {
   const db = open(), now = Date.now(); pass(db, now); book(db, now + 2 * HOUR, now)
   const text = JSON.stringify(gateView(db, now))
-  for (const secret of ['u1', 'order_1', 'pay_1', 'pay_b', 'passPrices', 'bookingSpaces']) assert.ok(!text.includes(`"${secret}"`), secret)
+  for (const secret of ['u1', 'order_1', 'pay_1', 'pay_b', 'passPrices', 'bookingOpen']) assert.ok(!text.includes(`"${secret}"`), secret)
   assert.equal(forGates(db, now).passes!.length, 1); assert.equal(forGates(db, now).bookings!.length, 1)
   runAction(db, 'owner', addFreeVehicle, P, 'Staff', null); assert.equal(billFor(db, { ...enter(db), entryAt: now }, now + 9 * HOUR).free?.pass, undefined)
 })

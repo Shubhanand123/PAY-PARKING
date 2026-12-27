@@ -6,9 +6,10 @@ import { Complain, Complaints, Sent } from './Care'
 import { DesignPicker, PassPic, PassStage } from './PassView'
 import { FIRST_DESIGN } from './pass-types'
 import { Scanner } from './Scanner'
-import { Apple, B, useOpen, clock, cost, day, daysLeft, Err, Google, hrs, Ico, look, passOf, plate, rs, fromPrice, shape, sizeOf, typesOf, useSite, useTry, weekday, type Sheet, type Then } from './parts'
+import { Apple, B, useOpen, clock, cost, day, daysLeft, Err, Google, hrs, Ico, look, passOf, plate, rs, fromPrice, freeNow, shape, sizeOf, typesOf, useSite, useTry, weekday, type Sheet, type Then } from './parts'
 import type { Provider } from './data'
 import type { SiteInfo } from '../account'
+import { BLIND_HOURS, type Left as LeftNow } from '../../spaces'
 
 function Login({ why }: { why?: string }) {
   const { api } = useSite(), [ways, setWays] = useState<Provider[]>(), { error, busy, run, setError } = useTry(), [email, setEmail] = useState(''), [sent, setSent] = useState('')
@@ -47,24 +48,38 @@ function AtSite({ what, children }: { what: Then; children: (site: SiteInfo) => 
   if (site) return <>{children(site)}{sites.length > 1 && <button className="lnk" onClick={() => setCode('')}>Choose another site</button>}</>
   return <><h2>{what === 'book' ? 'Where will you park?' : 'A pass for which site?'}</h2><div className="spots">{sites.map(s => { const car = s.rates.find(r => r.id === 'car') ?? s.rates[0], pass = s.passes[0]?.prices.car ?? (s.passes[0] && fromPrice(s.passes[0])), size = sizeOf(s); return <div key={s.code}>
     <button type="button" disabled={!offers(s)} onClick={() => { pick(s.code); setCode(s.code) }}><b>{s.siteName}</b>{s.address && <span>{s.address}</span>}{size && <span>Space for {size}</span>}
-      <strong>{!offers(s) ? what === 'book' ? 'Booking is not open here yet' : 'No passes here yet' : what === 'book' ? car && `${car.name} ${rs(car.firstPaise)} for ${hrs(car.firstHours)}` : `${s.passes[0].prices.car ? 'Car' : 'From'} ${rs(pass)} for ${s.passes[0].name}`}</strong></button>
+      <strong>{!offers(s) ? what === 'book' ? 'Booking is not open here yet' : 'No passes here yet' : what === 'book' ? freeNow(s) || (car && `${car.name} ${rs(car.firstPaise)} for ${hrs(car.firstHours)}`) : `${s.passes[0].prices.car ? 'Car' : 'From'} ${rs(pass)} for ${s.passes[0].name}`}</strong></button>
     {s.mapUrl && <a href={s.mapUrl} target="_blank" rel="noreferrer">Open in Google Maps</a>}</div> })}</div>
     {what === 'pass' && <p className="fine">A pass works only at the site you choose.</p>}</>
 }
 
 const HOURS = [2, 4, 6, 8, 12, 24]
+/** Spaces left for this time, asked again every 10 seconds, so the number on the screen is the live one. */
+function useLeft(site: string, type: string | undefined, at: number, h: number) {
+  const { api } = useSite(), key = [site, type, at, h].join(), [got, set] = useState<{ key: string; x: LeftNow }>()
+  useEffect(() => {
+    if (!type) return
+    let gone = false
+    const ask = () => { if (!document.hidden) void api.left(site, type, at, h).then(x => { if (!gone) set({ key: [site, type, at, h].join(), x }) }, () => undefined) }
+    ask(); const timer = setInterval(ask, 10_000)
+    return () => { gone = true; clearInterval(timer) }
+  }, [api, site, type, at, h])
+  return got?.key === key ? got.x : undefined
+}
+const Left = ({ x }: { x?: LeftNow }) => <p className={'left' + (x?.left === 0 ? ' none' : '')} role="status">{!x ? 'Counting the free spaces…' : x.left ? <><b>{x.left}</b> {x.left === 1 ? 'space' : 'spaces'} left to book for this time</>
+  : x.why === 'blind' ? `We cannot count the spaces at the gate just now. Choose a time more than ${BLIND_HOURS} hours from now.` : 'All online spaces are taken for this time. Choose another time.'}</p>
 function Book({ site: info }: { site: SiteInfo }) {
   const { api, sites, account, plans, setPlans, open } = useSite(), { error, busy, run } = useTry()
   const zero = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) + 'T00:00:00+05:30'), times = (d: number) => Array.from({ length: 17 }, (_, i) => zero + d * 864e5 + (6 + i) * 36e5).filter(t => t > Date.now())
   const days = [0, 1, 2, 3, 4, 5, 6].filter(d => times(d).length), [d, setD] = useState(1), [at, setAt] = useState(zero + 864e5 + 10 * 36e5), [h, setH] = useState(4), cars = account.cars.filter(c => info.booking.includes(c.category)), [car, setCar] = useState(cars[0]?.plate)
-  const c = account.cars.find(x => x.plate === car), rate = info.rates.find(r => r.id === c?.category), p = c && plans.passes.find(x => x.plate === c.plate && x.site === info.siteName && x.from <= at && x.till >= at + h * 36e5 - 1), free = Boolean(p), price = free ? 0 : rate && cost(h, rate)
+  const c = account.cars.find(x => x.plate === car), rate = info.rates.find(r => r.id === c?.category), p = c && plans.passes.find(x => x.plate === c.plate && x.site === info.siteName && x.from <= at && x.till >= at + h * 36e5 - 1), free = Boolean(p), price = free ? 0 : rate && cost(h, rate), left = useLeft(info.code, c?.category, at, h)
   if (!cars.length) return <><h2>Book a space</h2><p>{account.cars.length ? `Booking is not open for your vehicle type at ${info.siteName}.` : 'Add your car first.'}</p><B go={() => open({ k: 'add', then: 'book' })} ic="car">Add {account.cars.length ? 'another' : 'your'} car</B></>
   return <><h2>Book a space</h2>{sites.length > 1 && <p className="at">{info.siteName}</p>}<form onSubmit={e => { e.preventDefault(); if (price === undefined) return; void run(async () => { const r = await api.book(info.code, car, at, h, price); setPlans(r.plans); open({ k: 'booked', booking: r.plans.bookings.find(b => b.id === r.id)! }) }) }}>
     <label>Car<select value={car} onChange={e => setCar(e.target.value)}>{cars.map(x => <option key={x.plate} value={x.plate}>{plate(x.plate)}</option>)}</select></label>
     <div className="g"><label>Day<select value={d} onChange={e => { const n = +e.target.value, all = times(n); setD(n); setAt(all.find(t => (t - zero) % 864e5 === (at - zero) % 864e5) ?? all[0]) }}>{days.map(n => <option key={n} value={n}>{weekday(zero + n * 864e5)}, {day(zero + n * 864e5)}</option>)}</select></label>
       <label>Come at<select value={at} onChange={e => setAt(+e.target.value)}>{times(d).map(t => <option key={t} value={t}>{clock(t)}</option>)}</select></label></div>
     <label>Stay<select value={h} onChange={e => setH(+e.target.value)}>{HOURS.map(n => <option key={n} value={n}>{hrs(n)}</option>)}</select></label>
-    <p className="tot"><span>To pay</span><b>{free ? 'Covered by pass' : rate ? rs(cost(h, rate)) : ''}</b></p><Err>{error}</Err><button className="b main" disabled={busy || !c}>{free ? 'Book' : 'Pay and book'}</button>
+    <p className="tot"><span>To pay</span><b>{free ? 'Covered by pass' : rate ? rs(cost(h, rate)) : ''}</b></p><Left x={left} /><Err>{error}</Err><button className="b main" disabled={busy || !c || left?.left === 0}>{free ? 'Book' : 'Pay and book'}</button>
     <p className="fine">You can come up to 1 hour early. Your hours count from the moment you come in. Stay longer and you pay only the extra time at the exit gate. Cancel before the start time and the full amount goes back to you. If you do not come, it is not returned.</p></form><button className="lnk" onClick={() => open({ k: 'add', then: 'book' })}>Book for another car</button></>
 }
 function Buy({ site: info }: { site: SiteInfo }) {

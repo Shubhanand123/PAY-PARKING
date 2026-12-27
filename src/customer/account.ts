@@ -10,6 +10,7 @@
 import { billNow, isSupportedPlateFormat, normPlate, type DB, type Ticket } from '../engine.ts'
 import { PLANS } from '../passes.ts'
 import { siteOf, spacesOf } from '../sites.ts'
+import { leftToBook, spacesFor, kindOf, type PosState } from '../spaces.ts'
 import { customerComplaints, type CustomerComplaint } from '../complaints.ts'
 
 export type CarState = 'typed' | 'mine' | 'not_mine'
@@ -95,22 +96,25 @@ export type SiteInfo = {
   passes: { id: string; name: string; days: number; prices: Record<string, number> }[]
   /** Vehicle types that can be booked. Empty until the Owner opens booking. */
   booking: string[]
+  /** Vehicle type -> spaces that can be booked for now, counted live. */
+  left: Record<string, number>
 }
 /** The first site, with all sites open to customers (the first one included). */
 export type SitesInfo = SiteInfo & { sites: SiteInfo[] }
-export function sitesInfo(dbs: DB[], now: number, canPay = true): SitesInfo {
-  const [home, ...rest] = dbs.map(db => siteInfo(db, now, canPay))
+export function sitesInfo(dbs: DB[], now: number, canPay = true, pos: PosState[] = []): SitesInfo {
+  const [home, ...rest] = dbs.map((db, i) => siteInfo(db, now, canPay, pos[i]))
   return { ...home, sites: [home, ...rest.filter((_, i) => !dbs[i + 1].settings.hidden)] }
 }
-export function siteInfo(db: DB, now: number, canPay = true): SiteInfo {
+export function siteInfo(db: DB, now: number, canPay = true, pos: PosState = 'ok'): SiteInfo {
   const { siteName, address, operator, gstin } = db.settings
   const phone = '' // owner, 27 Dec 2026: no gate number on the website yet. When there is one, return db.settings.phone here.
   const tariff = [...db.tariffs].filter(t => t.createdAt <= now).sort((a, b) => b.version - a.version)[0] ?? db.tariffs[0]
+  const booking = canPay ? db.categories.filter(c => c.active && tariff.rates[c.id] && db.bookingOpen?.includes(c.id) && spacesFor(db, kindOf(db, c.id))).map(c => c.id) : []
   return { code: siteOf(db.settings), mapUrl: db.settings.mapUrl ?? '', carSpaces: spacesOf(db.settings.areas, 'car') || db.settings.capacity, busSpaces: spacesOf(db.settings.areas, 'bus'),
     siteName, address, phone, operator, gstin: gstin ?? '', graceMin: tariff.graceMin,
     rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })),
     passes: canPay ? PLANS.map(p => ({ ...p, prices: Object.fromEntries(db.categories.filter(c => c.active && db.passPrices?.[p.id]?.[c.id]).map(c => [c.id, db.passPrices![p.id][c.id]])) })).filter(p => Object.keys(p.prices).length) : [],
-    booking: canPay ? db.categories.filter(c => c.active && tariff.rates[c.id] && db.bookingSpaces?.[c.id]).map(c => c.id) : [] }
+    booking, left: Object.fromEntries(booking.map(id => [id, leftToBook(db, id, now, 4, now, pos).left])) }
 }
 
 /** This person's bookings still to come and passes still running. */

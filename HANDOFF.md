@@ -63,8 +63,15 @@ Commits end with the Co-Authored-By/Claude-Session lines the session gives. Neve
 - If a page is closed before it can tell us about the payment, the webhook, the keep-awake ping or the next visit settles the order.
 - Pass money is shown only on that Owner page, not in the day closing or the reports.
 
-## Several sites: Calangute (GA1) and MLCP (GA2) (27 Dec 2026, built, NOT live)
+## Several sites: Calangute (GA1) and MLCP (GA2) (LIVE since 27 Dec 2026: PR 11, function v16)
 - Rules in `src/sites.ts`; Owner screens in `src/OwnerSites.tsx`. GA1 stays in `parking_runtime`; other sites are rows in `parking_site_runtime`, each with its own rates, tickets, passes, booking spaces and history. Numbers of other sites carry the digit: `SKC-GA2-…`, `SKC-R2-…`, `SKC-P2-…`.
 - A POS belongs to one site (`parking_devices.site`). The Owner sends `site` with each request. The website asks for the site before a pass or a booking; a pass works at its own site only.
-- To go live: 1) migration `202612270003_sites.sql`, 2) deploy the `parking` function, 3) merge. Then the Owner adds MLCP in Owner, "Add a site", sets its rates, passes and booking spaces, and turns on "Show this site to customers".
-- MLCP spaces (owner): ground 87, 1st to 3rd 85 each, terrace 87, inside the compound 22, along the road 11 = 462 cars; open bus parking 20. MLCP's address, map link, rates and booking counts are still needed; the test copy uses Calangute's rates.
+- The Owner adds MLCP in Owner, "Add a site", sets its rates, passes and booking, and turns on "Show this site to customers".
+- MLCP spaces (owner): ground 87, 1st to 3rd 85 each, terrace 87, inside the compound 22, along the road 11 = 462 cars; open bus parking 20. MLCP's address, map link, and rates are still needed; the test copy uses Calangute's rates.
+
+## Live booking spaces (27 Dec 2026, built, NOT live)
+- The owner's rule: half of the free spaces can be booked online, and the number follows the real count. All of it is in `src/spaces.ts` (read the top comment), used by the server, the website, the Owner page and the gate.
+- Left to book = half of (spaces - inside now) - bookings for that time not in yet. More than 12 hours ahead: half of all spaces - bookings. Example: 462 spaces, 300 inside, 81 online; 20 booked, 61 left.
+- POS offline: each POS call saves `parking_devices.last_seen` (at most once a minute). One silent for 10 minutes: a quarter instead of half. None heard for 1 hour: times in the next 3 hours cannot be booked. A POS silent for 12 hours is left out. Bookings already made always stay.
+- `db.bookingOpen` (types that can be booked) replaces the never-used `bookingSpaces`. A type needs spaces of its kind (cars, buses, two-wheelers) in Settings, Floors and yards. The website asks `bookingLeft` every 10 s while the form is open.
+- To go live: 1) migration `202612270004_pos_seen.sql`, 2) deploy the `parking` function, 3) merge.

@@ -66,4 +66,4 @@ export const addFreeVehicle = action('addFreeVehicle', engine.addFreeVehicle)
 export const removeFreeVehicle = action('removeFreeVehicle', engine.removeFreeVehicle)
 
 export const setPassPrices = action('setPassPrices', passes.setPassPrices)
-export const setBookingSpaces = action('setBookingSpaces', passes.setBookingSpaces)
+export const setBookingOpen = action('setBookingOpen', passes.setBookingOpen)

@@ -25,7 +25,8 @@ export function Web({ api }: { api: Api }) {
     setAcc(a)
   }, [])
 
-  useEffect(() => { let timer = 0, gone = false; const get = () => api.info().then(i => { if (!gone) setInfo(i) }, () => { if (!gone) timer = window.setTimeout(get, 8000) }); void get(); return () => { gone = true; clearTimeout(timer) } }, [api])
+  useEffect(() => { let timer = 0, gone = false; const again = (ms: number) => { if (!gone) timer = window.setTimeout(get, ms) }, get = (): unknown => document.hidden && timer ? again(30_000) : api.info().then(i => { if (!gone) setInfo(i); again(30_000) }, () => again(8000)); // the free spaces change all day
+    void get(); return () => { gone = true; clearTimeout(timer) } }, [api])
   useEffect(() => {
     const failed = new URLSearchParams(location.search).get('error')
     if (failed) { history.replaceState(null, '', location.pathname); setNote('Login did not finish. Try again.'); keepNext(null) }

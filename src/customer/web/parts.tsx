@@ -81,6 +81,8 @@ export const useOpen = () => { const { sites, plans } = useSite(); return { pass
 /** Every vehicle type that some site takes. */
 export const typesOf = (sites: SiteInfo[]) => [...new Map(sites.flatMap(s => s.rates).map(r => [r.id, r.name]))].map(([id, name]) => ({ id, name }))
 /** "462 cars, 20 buses", or nothing when the site has not told its size. */
+/** Spaces that can be booked for now, one number for each kind of space. */
+export const freeNow = (s: SiteInfo) => { const n = [['car', 'cars'], ['truck', 'buses'], ['bike', 'bikes']].filter(([id]) => s.left?.[id]).map(([id, name]) => `${s.left[id]} ${name}`); return n.length ? `Free to book now: ${n.join(', ')}` : '' }
 export const sizeOf = (s: SiteInfo) => [s.carSpaces && `${s.carSpaces} cars`, s.busSpaces && `${s.busSpaces} buses`].filter(Boolean).join(', ')
 /** Which site the prices are for. Nothing to choose while there is one site. */
 export function SiteTabs() {

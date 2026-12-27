@@ -15,6 +15,7 @@ import {
   isSupportedPlateFormat, normPlate, prepaidPrice, fmtDate, prettyPlate, rupees, freeTitle, freeVehicleFor, paidOnPhone, paidUntil, type DB, type Receipt, type Staff, type Ticket,
 } from './engine'
 import { activePass, bookingFor } from './passes'
+import { gateSpaces } from './spaces'
 import { printSlip } from './print'
 import { readTicketQuery } from './numbers'
 import { Ico, Pill, QR, ticketUrl, useNow } from './ui'
@@ -188,6 +189,7 @@ export function Entry({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m:
   const validPlate = isSupportedPlateFormat(plate)
   const already = plate.length >= 4 ? findActiveByPlate(db, plate) : undefined
   const pass = validPlate ? activePass(db, plate, Date.now()) : undefined, booked = validPlate && !already ? bookingFor(db, plate, Date.now()) : undefined
+  const room = validPlate && cat ? gateSpaces(db, cat, Date.now()) : undefined
   const typeName = (id: string) => db.categories.find(c => c.id === id)?.name ?? id
   const tv = activeTariff(db)
   const prepaid = db.settings.payAtEntry && paymentTiming === 'before' && !already
@@ -272,6 +274,7 @@ export function Entry({ db, me, toast, onFlow }: { db: DB; me: Staff; toast: (m:
         {alternatives.length > 0 && <div className="chips" aria-label="Other camera readings">{alternatives.map(value =>
           <button key={value} className="chip" onClick={() => { setPlate(value); setAlternatives([]) }}>Try {prettyPlate(value)}</button>
         )}</div>}
+        {!booked && !already && room && room.booked > 0 && room.free <= room.booked && <div className="banner banner-warn"><Ico n="warn" /><div>{room.free ? `Only ${room.free} ${room.free === 1 ? 'space is' : 'spaces are'} free` : 'No space is free'}, and {room.booked} {room.booked === 1 ? 'booking comes' : 'bookings come'} in the next 2 hours. Keep the free spaces for booked vehicles.</div></div>}
         {already && <div className="banner banner-warn"><Ico n="warn" /><div>This vehicle is already inside (ticket {already.id}, {fmtTime(already.entryAt)}). Confirming will show that ticket instead of making a new one.</div></div>}
       </div>
       <div className="card">

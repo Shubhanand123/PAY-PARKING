@@ -2,6 +2,7 @@
 import { billNow, createEntry, recordExit, runAction, seed, takeCash, type DB, type Ticket } from '../../engine'
 import * as care from '../../complaints'
 import { addBooking, addPass, cancelBooking, quoteBooking, quotePass } from '../../passes'
+import { leftToBook } from '../../spaces'
 import { newSite, siteOf } from '../../sites'
 import { accountViews, allPlans, answerCar, newRows, removeCar, saveSlip, sitesInfo, typeCar, type Rows } from '../account'
 import type { Api, Person, Plans } from './data'
@@ -30,11 +31,13 @@ function start() {
   db.tariffs[0].graceMin = 2; db.tariffs[0].createdAt = 0; db.passSeq = 17
   const price = (bike: number, auto: number, car: number, suv: number, truck: number) => ({ bike: bike * 100, auto: auto * 100, car: car * 100, suv: suv * 100, van: suv * 100, truck: truck * 100 })
   db.passPrices = { w: price(149, 399, 799, 1199, 2999), m: price(399, 999, 1999, 2999, 7999), q: price(999, 2499, 4999, 7499, 19999), y: price(3499, 8999, 17999, 26999, 69999) }
-  const floor = (name: string, spaces: number, kind: 'car' | 'bus' = 'car') => ({ name, spaces, kind }), some = (x: Record<string, number>) => ({ car: x.car, suv: x.suv, truck: x.truck })
+  const floor = (name: string, spaces: number, kind: 'car' | 'bus' | 'bike' = 'car') => ({ name, spaces, kind }), some = (x: Record<string, number>) => ({ car: x.car, suv: x.suv, truck: x.truck })
   mlcp = newSite(db, office(), 'GA2', { name: 'MLCP Parking', address: '', types: ['car', 'suv', 'truck'], areas: [floor('Ground floor', 87), floor('1st floor', 85), floor('2nd floor', 85), floor('3rd floor', 85), floor('Terrace', 87), floor('Inside the compound', 22), floor('Along the road', 11), floor('Open bus parking', 20, 'bus')] }, Date.now())
   mlcp.settings.hidden = false; mlcp.tariffs[0].createdAt = 0
-  mlcp.passPrices = Object.fromEntries(Object.entries(db.passPrices).map(([id, x]) => [id, some(x)])); mlcp.bookingSpaces = { car: 40, suv: 10, truck: 5 }
-  db.bookingSpaces = { bike: 20, car: 20, suv: 10, truck: 4 }
+  mlcp.passPrices = Object.fromEntries(Object.entries(db.passPrices).map(([id, x]) => [id, some(x)])); mlcp.bookingOpen = ['car', 'suv', 'truck']
+  db.settings.areas = [floor('Two-wheelers', 60, 'bike'), floor('Cars', 40), floor('Buses', 6, 'bus')]; db.bookingOpen = ['bike', 'car', 'suv', 'truck']
+  // Cars already inside, so the number of spaces is not a round one.
+  for (let i = 0; i < 306; i++) runAction(mlcp, 'ravi', createEntry, 'GA0' + (1 + i % 9) + 'ZA' + (1000 + i), i < 6 ? 'truck' : 'car', 0)
   past(Date.now() - 5.2 * DAY, 3.6); past(Date.now() - 2.4 * DAY, 1.5); enter(Date.now() - 140 * 60_000)
 }
 start()
@@ -71,6 +74,7 @@ export const api: Api = {
   removeAccount: async () => { rows = newRows(); person = null; tell() },
 
   myPlans: async () => plans(),
+  left: async (site, type, when, hours) => leftToBook(at(site), type, when, hours, Date.now(), 'ok'),
   book: async (site, plate, when, hours) => { const db = at(site), c = car(plate), { paise } = quoteBooking(db, 'me', plate, c.category, when, hours, Date.now()); const b = addBooking(db, office(), { ...c, at: when, hours, paise }, Date.now()); return { plans: plans(), id: b.id } },
   cancel: async id => { cancelBooking(all().find(x => x.bookings?.some(b => b.id === id))!, office(), 'me', id, Date.now()); return plans() },
   buy: async (site, plate, plan, design) => { const db = at(site), c = car(plate), { paise } = quotePass(db, 'me', plate, c.category, plan, Date.now()); const p = addPass(db, office(), { ...c, plan, design, paise }, Date.now()); return { plans: plans(), id: p.id } },

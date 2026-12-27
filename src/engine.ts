@@ -38,7 +38,7 @@ export type Settings = {
   mapUrl?: string        // Google Maps link for customers
   hidden?: boolean       // true: the site works for the gates but customers do not see it on the website yet
 }
-export type Area = { name: string; kind: 'car' | 'bus'; spaces: number }
+export type Area = { name: string; kind: 'car' | 'bus' | 'bike'; spaces: number }
 export type Status = 'inside' | 'paid' | 'exited' | 'cancelled'
 export type Payment = { id: string; ticketId: string; amountPaise: number; method: 'cash' | 'razorpay'; providerPaymentId?: string; at: number; by: string; kind: 'prepaid' | 'exit'; receiptNo: string
   closeId?: string  // cash only: the cash close (day closing) that counted it
@@ -114,7 +114,7 @@ export type DB = {
   ratings?: Rating[]       // smiley ratings from the customer page, one per ticket
   passPrices?: PassPrices  // passes and bookings: src/passes.ts
   passes?: Pass[]; passSeq?: number
-  bookingSpaces?: Record<string, number>
+  bookingOpen?: string[]   // vehicle types that can be booked; how many is counted live (src/spaces.ts)
   bookings?: Booking[]
   reports?: IssuedReport[] // reports printed with a check code (src/reports.ts), for the public verify page
 }

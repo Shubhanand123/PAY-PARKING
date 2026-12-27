@@ -1,5 +1,5 @@
 import { indianMobile } from './parking-auth'
-import { apiEnabled, callParking, openAccess } from './parking-api'
+import { apiEnabled, callParking, openAccess, type ParkingDevice } from './parking-api'
 import { publishTariff, saveSettings } from './actions'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import {
@@ -15,7 +15,8 @@ import { Complaints, ComplaintsCard, DayClosing, Reports, VehicleVisits } from '
 import { historyTickets } from './care-api'
 import { Passes } from './OwnerPasses'
 import { AllSites, AreasEditor, SiteBar, WebsiteSite } from './OwnerSites'
-import { badAreas, goodMap, HOME, isBus, siteOf, spacesOf } from './sites'
+import { badAreas, goodMap, HOME, siteOf } from './sites'
+import { insideNow, spacesFor } from './spaces'
 
 type Tab = 'overview' | 'tickets' | 'customers' | 'complaints' | 'closing' | 'reports' | 'passes' | 'free' | 'audit' | 'rates' | 'settings' | 'devices'
 
@@ -81,8 +82,8 @@ function Overview({ db, live }: { db: DB; live?: ReactNode }) {
     const openRunning = inside.reduce((a, t) => a + billNow(db, t, now).duePaise, 0)
     return { inside, tIn, tOut, cash, online, cancels, avg, lostSlip, reprints, receiptReprints, freeToday, waivedToday, daily, hours, byCat, longStay, openRunning }
   }, [db, now, today])
-  const carSpaces = spacesOf(db.settings.areas, 'car'), busSpaces = spacesOf(db.settings.areas, 'bus'), buses = s.inside.filter(t => isBus(db, t.category)).length
-  const cap = db.settings.capacity || carSpaces + busSpaces
+  const carSpaces = spacesFor(db, 'car'), busSpaces = spacesFor(db, 'bus'), bikeSpaces = spacesFor(db, 'bike')
+  const cap = db.settings.capacity || carSpaces + busSpaces + bikeSpaces
   const occ = cap ? s.inside.length / cap : 0
 
   const needs = s.longStay.length > 0 || s.cancels > 3
@@ -102,8 +103,9 @@ function Overview({ db, live }: { db: DB; live?: ReactNode }) {
       </div>
       {/* 2. Small numbers */}
       <div className="ov-chips">
-        {carSpaces > 0 && <span><Ico n="car" size={16} />Car spaces free <b className="num">{Math.max(0, carSpaces - s.inside.length + buses)} of {carSpaces}</b></span>}
-        {busSpaces > 0 && <span><Ico n="truck" size={16} />Bus bays free <b className="num">{Math.max(0, busSpaces - buses)} of {busSpaces}</b></span>}
+        {carSpaces > 0 && <span><Ico n="car" size={16} />Car spaces free <b className="num">{Math.max(0, carSpaces - insideNow(db, 'car'))} of {carSpaces}</b></span>}
+        {busSpaces > 0 && <span><Ico n="truck" size={16} />Bus bays free <b className="num">{Math.max(0, busSpaces - insideNow(db, 'bus'))} of {busSpaces}</b></span>}
+        {bikeSpaces > 0 && <span><Ico n="bike" size={16} />Two-wheeler spaces free <b className="num">{Math.max(0, bikeSpaces - insideNow(db, 'bike'))} of {bikeSpaces}</b></span>}
         <span><Ico n="rupee" size={16} />Due from inside <b className="num">{rupees(s.openRunning)}</b></span>
         <span><Ico n="clock" size={16} />Average stay <b className="num">{s.avg ? dur(s.avg) : '–'}</b></span>
         <span><Ico n="check" size={16} />Free exits <b className="num">{s.freeToday.length}</b></span>
@@ -507,15 +509,6 @@ function SettingsTab({ db, me, toast }: { db: DB; me: Staff; toast: (m: string, 
       }}>{saving ? 'Saving…' : 'Save settings'}</button>
     </div>
   )
-}
-
-type ParkingDevice = {
-  id: string
-  label: string
-  role: 'owner' | 'entry' | 'exit' | 'both'
-  enabled: boolean
-  current: boolean
-  pending: boolean
 }
 
 function DevicesTab({ site, toast }: { site: string; toast: (message: string, bad?: boolean) => void }) {

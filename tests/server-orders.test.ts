@@ -42,7 +42,7 @@ test('server: buy a pass, book, cancel with refund, and settle a payment whose p
 
   assert.equal((await call('asha', 'myBuy', 'GA07AB1234', 'm', 'tyre', 0)).status, 409, 'not on sale yet')
   assert.equal((await call('', 'setPassPrices', { m: { car: 100 } })).status, 403, 'only the signed-in Owner sets prices')
-  state.db.passPrices = { m: { car: 199900 } }; state.db.bookingSpaces = { car: 5 }
+  state.db.passPrices = { m: { car: 199900 } }; state.db.settings.areas = [{ name: 'Yard', kind: 'car', spaces: 10 }]; state.db.bookingOpen = ['car']
   assert.equal((await call('', 'myPlans')).status, 401)
   assert.equal((await call('asha', 'myBuy', 'GA07AB1234', 'm', 'tyre', 100)).status, 409, 'a price made up in the browser is refused')
   assert.equal((await call('asha', 'myBuy', 'GA01ZZ9999', 'm', 'tyre', 199900)).status, 409, 'not their car')

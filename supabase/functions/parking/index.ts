@@ -8,6 +8,7 @@ import {
 import { loginAlias, pairedPassword } from '../../../src/parking-identity.ts'
 import * as parking from '../../../src/engine.ts'
 import { anyTicketId, siteInTicket } from '../../../src/numbers.ts'
+import { kindOf, leftToBook, posState, spacesFor, type PosState } from '../../../src/spaces.ts'
 import { badAreas, goodMap, HOME, newSite, SITE_RE, siteOf, summary, type SiteInput } from '../../../src/sites.ts'
 import { applyOp, offlineOpProblem, type OfflineOp } from '../../../src/offline-sync.ts'
 import * as passes from '../../../src/passes.ts'
@@ -201,7 +202,7 @@ const actions = {
   addFreeVehicle: { roles: ['owner'], fn: parking.addFreeVehicle, checks: ['text', 'text', 'optionalText'] },
   removeFreeVehicle: { roles: ['owner'], fn: parking.removeFreeVehicle, checks: ['text'] },
   setPassPrices: { roles: ['owner'], fn: passes.setPassPrices, checks: ['passPrices'] },
-  setBookingSpaces: { roles: ['owner'], fn: passes.setBookingSpaces, checks: ['spaces'] },
+  setBookingOpen: { roles: ['owner'], fn: passes.setBookingOpen, checks: ['types'] },
   closeCash: { roles: ['owner'], fn: closeCash, checks: ['integer', 'count', 'optionalText'] },
   replyComplaint: { roles: ['owner'], fn: care.replyComplaint, checks: ['text', 'longText', 'optionalBool'] },
   noteComplaint: { roles: ['owner'], fn: care.noteComplaint, checks: ['text', 'longText'] },
@@ -235,7 +236,7 @@ function valid(kind: string, value: unknown, db: parking.DB): boolean {
     })
     case 'passPrices': return isObject(value) && Object.entries(value).every(([plan, prices]) => passes.PLANS.some(p => p.id === plan) && isObject(prices)
       && Object.entries(prices).every(([id, paise]) => db.categories.some(c => c.id === id) && isInteger(paise) && (paise === 0 || Number(paise) >= 100)))
-    case 'spaces': return isObject(value) && Object.entries(value).every(([id, n]) => db.categories.some(c => c.id === id) && isInteger(n) && Number(n) <= 5000)
+    case 'types': return Array.isArray(value) && value.length <= 20 && value.every(id => db.categories.some(c => c.id === id))
     case 'settings':
       return isObject(value) && settingsRequired.every(k => k in value) && Object.keys(value).every(k => settingsRequired.includes(k) || settingsOptional.includes(k))
         && ['siteName', 'operator', 'address', 'phone'].every(k => isText(value[k]))
@@ -276,6 +277,25 @@ async function siteCodes() {
     codesCache = { codes: rows ? [HOME, ...rows.map(r => r.site).filter(c => SITE_RE.test(c) && c !== HOME)] : codesCache.codes, at: Date.now() }
   }
   return codesCache.codes
+}
+/** How well the gates of the current site are connected. Looked up at most every 20 s. */
+const posCache = new Map<string, { seen: number[]; at: number }>()
+async function posNow(): Promise<PosState> {
+  const code = site(), old = posCache.get(code)
+  if (!old || Date.now() - old.at > 20_000) {
+    const rows = await database<Array<{ last_seen: string | null }>>('parking_devices?select=last_seen&enabled=eq.true&role=in.(entry,exit,both)&site=eq.' + code)
+      .catch(error => { console.error('POS times not read: ' + error); return [] })
+    posCache.set(code, { seen: rows.map(r => Date.parse(r.last_seen ?? '')).filter(Number.isFinite), at: Date.now() })
+  }
+  return posState(posCache.get(code)!.seen, Date.now())
+}
+/** A POS called: remember when, at most once a minute. */
+const seenAt = new Map<string, number>()
+async function markSeen(digest: string) {
+  if (Date.now() - (seenAt.get(digest) ?? 0) < 60_000) return
+  seenAt.set(digest, Date.now())
+  await database('parking_devices?select=site&key_hash=eq.' + digest, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ last_seen: new Date().toISOString() }) })
+    .catch(error => console.error('POS time not saved: ' + error))
 }
 const everySite = async () => Promise.all((await siteCodes()).map(code => at(code, state)))
 /** The site with a ticket that contains `part`, e.g. { token }. The first site when no other has it. */
@@ -702,7 +722,7 @@ async function withHistory(db: parking.DB, from: string, to: string): Promise<pa
 /** The ticket page: only this ticket, its payments and rate, the customer's own complaints (no internal notes). */
 function customerView(db: parking.DB, ticket: parking.Ticket) {
   const { plate, entryBy, exitBy, cancelledBy, cancelReason, ...safeTicket } = ticket
-  const { offlineSeen: _a, offlineIssues: _b, freeVehicles: _c, cashCloses: _d, reports: _e, complaints: _f, ratings: _g, cseq: _h, passPrices: _i, bookingSpaces: _j, passSeq: _k, ...rest } = db
+  const { offlineSeen: _a, offlineIssues: _b, freeVehicles: _c, cashCloses: _d, reports: _e, complaints: _f, ratings: _g, cseq: _h, passPrices: _i, bookingOpen: _j, passSeq: _k, ...rest } = db
   const masked = '••••' + plate.slice(-4), own = passes.forGates(db, ticket.exitAt ?? Date.now())
   return {
     ...rest, razorpayEnabled: Boolean(razorpay), seq: 0, rseq: 0,
@@ -836,11 +856,12 @@ async function customerPlans(user: string, action: string, args: unknown[]) {
   const { db } = await state(), pass = action === 'myBuy', about = { plate, category: car.category }
   if (db.settings.hidden) return reply({ error: 'This site is not open yet.' }, 409)
   if (pass ? typeof second !== 'string' || !DESIGNS.some(d => d[0] === third) : !isTime(second) || !isInteger(third)) return reply({ error: 'Check the details and try again.' }, 400)
-  const { paise } = pass ? passes.quotePass(db, user, plate, car.category, second as string, now) : passes.quoteBooking(db, user, plate, car.category, second as number, third as number, now)
+  const pos = pass ? 'ok' : await posNow()
+  const { paise } = pass ? passes.quotePass(db, user, plate, car.category, second as string, now) : passes.quoteBooking(db, user, plate, car.category, second as number, third as number, now, pos)
   if (paise !== shown) return reply({ error: `The price is now ${parking.rupees(paise)}. Open this page again to see it.` }, 409)
   const details = { ...(pass ? { ...about, plan: second, design: third } : { ...about, at: second, hours: third }), ...(where === HOME ? {} : { site: where }) }
   if (paise === 0) {
-    const { result } = await change(d => { passes.quoteBooking(d, user, plate, car.category, second as number, third as number, now); return passes.addBooking(d, website(d), { ...about, user, at: second as number, hours: third as number, paise: 0, orderId: '', paymentId: '' }, now) })
+    const { result } = await change(d => { passes.quoteBooking(d, user, plate, car.category, second as number, third as number, now, pos); return passes.addBooking(d, website(d), { ...about, user, at: second as number, hours: third as number, paise: 0, orderId: '', paymentId: '' }, now) })
     return reply({ result: { ...await plans(), id: result.id } })
   }
   if (!razorpay || paise < 100) return reply({ error: 'Online payment is not available now.' }, 503)
@@ -922,7 +943,7 @@ const tooMany = (seconds: number) => Response.json({ error: 'Too many requests. 
 const actionLimit: Record<string, keyof typeof LIMITS> = {
   ownerPinKey: 'signIn', redeemOwnerCode: 'signIn', redeemPosCode: 'signIn', pairPosDevice: 'signIn',
   customerRate: 'customerWrite', customerComplaint: 'customerWrite', customerMessage: 'customerWrite', findComplaint: 'customerWrite',
-  customer: 'publicRead', verifyReport: 'publicRead', publicInfo: 'publicRead', siteInfo: 'publicRead',
+  customer: 'publicRead', verifyReport: 'publicRead', publicInfo: 'publicRead', siteInfo: 'publicRead', bookingLeft: 'publicRead',
   myAccount: 'publicRead', myScan: 'publicRead', myAnswer: 'publicRead', myAddCar: 'customerWrite', myRemoveCar: 'publicRead', myDelete: 'customerWrite',
   myPlans: 'publicRead', myBuy: 'customerWrite', myBook: 'customerWrite', myPaid: 'publicRead', myCancel: 'customerWrite', myDesign: 'publicRead',
 }
@@ -1029,7 +1050,20 @@ async function handle(request: Request): Promise<Response> {
       const [no, mobile] = args as string[], code = care.siteInComplaint(no)
       return reply({ result: care.findComplaint((await at((await siteCodes()).includes(code) ? code : HOME, state)).db, no, mobile) })
     }
-    if (action === 'siteInfo') return reply({ result: account.sitesInfo((await everySite()).map(s => s.db), Date.now(), Boolean(razorpay)) })
+    if (action === 'siteInfo') {
+      const [all, pos] = await Promise.all([everySite(), siteCodes().then(codes => Promise.all(codes.map(code => at(code, posNow))))])
+      return reply({ result: account.sitesInfo(all.map(s => s.db), Date.now(), Boolean(razorpay), pos) })
+    }
+    // Spaces left to book at one site, for one vehicle type and time: asked again and again while the booking form is open.
+    if (action === 'bookingLeft') {
+      const [where, type, from, hours] = args
+      if (typeof where !== 'string' || !(await siteCodes()).includes(where) || typeof type !== 'string' || !isTime(from) || !isInteger(hours) || Number(hours) < 1 || Number(hours) > 24) return reply({ error: 'Check the details and try again.' }, 400)
+      return await at(where, async () => {
+        const [{ db }, pos] = await Promise.all([state(), posNow()])
+        if (db.settings.hidden || !db.bookingOpen?.includes(type) || !spacesFor(db, kindOf(db, type))) return reply({ error: 'Booking is not open for this vehicle type.' }, 409)
+        return reply({ result: leftToBook(db, type, Number(from), Number(hours), Date.now(), pos) })
+      })
+    }
     if (/^my[A-Z]/.test(action)) return await customerAccount(request, action, args)
     if (action === 'publicInfo') {
       const { settings } = (await state()).db
@@ -1102,6 +1136,7 @@ async function handle(request: Request): Promise<Response> {
       role = device.role
       deviceLabel = device.label
       if (role !== 'owner' && device.site) where = device.site
+      if (isGate(role)) await markSeen(digest)
     }
     // The Owner works on one site at a time and says which. A gate cannot choose: its POS belongs to one site.
     if (role === 'owner' && body.site !== undefined) {
@@ -1248,12 +1283,12 @@ async function handle(request: Request): Promise<Response> {
         return reply({ result: { code } }, 201)
       }
       if (action === 'listDevices') {
-        const rows = await database<Array<{ id: string; label: string; role: string; enabled: boolean; key_hash: string; pairing_expires_at: string | null }>>(
-          'parking_devices?select=id,label,role,enabled,key_hash,pairing_expires_at&order=role.asc,label.asc&site=eq.' + site(),
+        const rows = await database<Array<{ id: string; label: string; role: string; enabled: boolean; key_hash: string; pairing_expires_at: string | null; last_seen: string | null }>>(
+          'parking_devices?select=id,label,role,enabled,key_hash,pairing_expires_at,last_seen&order=role.asc,label.asc&site=eq.' + site(),
         )
         const now = new Date().toISOString()
         return reply({ result: rows.filter(row => !row.pairing_expires_at || row.pairing_expires_at > now)
-          .map(({ key_hash, pairing_expires_at, ...row }) => ({ ...row, pending: Boolean(pairing_expires_at), current: key_hash === digest })) })
+          .map(({ key_hash, pairing_expires_at, last_seen, ...row }) => ({ ...row, lastSeen: last_seen, pending: Boolean(pairing_expires_at), current: key_hash === digest })) })
       }
       if (typeof args[0] !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(args[0])) {
         return reply({ error: 'Choose a valid gate device.' }, 400)
