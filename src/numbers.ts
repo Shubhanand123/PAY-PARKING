@@ -30,8 +30,13 @@ export const ticketNumber = (site: string, at: number, n: number) => {
   const body = `${site}-${yymm(at)}-${String(n).padStart(5, '0')}`
   return `SKC-${body}-${checkDigit(body)}`
 }
-export const receiptNumber = (at: number, n: number) => `SKC-R-${yymm(at)}-${String(n).padStart(6, '0')}`
-export const complaintNumber = (at: number, n: number) => `SKC-C-${yymm(at)}-${String(n).padStart(3, '0')}`
+/** Each site counts for itself, so the numbers of site GA2 carry a 2 (SKC-R2-2612-000001). The first site, GA1, has no digit. */
+const tag = (site = 'GA1') => site === 'GA1' ? '' : site.slice(2)
+export const receiptNumber = (at: number, n: number, site?: string) => `SKC-R${tag(site)}-${yymm(at)}-${String(n).padStart(6, '0')}`
+export const complaintNumber = (at: number, n: number, site?: string) => `SKC-C${tag(site)}-${yymm(at)}-${String(n).padStart(3, '0')}`
+export const passNumber = (at: number, n: number, site?: string) => `SKC-P${tag(site)}-${yymm(at)}-${String(n).padStart(3, '0')}`
+/** The site code inside a ticket number, if it has one. */
+export const siteInTicket = (id: string) => TICKET_RE.exec(id)?.[1]
 
 export const TICKET_RE = /^SKC-([A-Z]{2}\d)-(\d{4})-(\d{5,})-(\d)$/
 

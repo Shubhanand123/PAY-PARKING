@@ -1,7 +1,7 @@
 // What the screens need, whoever answers: the server (live.ts) or the test copy with sample data (demo.ts).
 import type { DB } from '../../engine'
 import type { ComplaintInput } from '../../complaints'
-import type { AccountView, MyBooking, MyPass, SiteInfo } from '../account'
+import type { AccountView, MyBooking, MyPass, SitesInfo } from '../account'
 import type { Design } from './pass-types'
 
 export type Provider = 'google' | 'apple' | 'email'
@@ -15,7 +15,7 @@ export type Bought = { plans: Plans; id: string }
 export type Scanned = { ask: boolean; plate: string; category: string; account: AccountView }
 
 export interface Api {
-  info(): Promise<SiteInfo>
+  info(): Promise<SitesInfo>
   slip(token: string): Promise<DB>
   rate(token: string, score: number): Promise<DB>
   complain(token: string, input: ComplaintInput, photos: string[]): Promise<{ id: string; db: DB }>
@@ -39,10 +39,10 @@ export interface Api {
   removeAccount(): Promise<void>
 
   myPlans(): Promise<Plans>
-  /** These two open the payment window. `paise` is the price on the screen: the server refuses any other. */
-  book(plate: string, at: number, hours: number, paise: number): Promise<Bought>
+  /** These two open the payment window. `paise` is the price on the screen: the server refuses any other. `site` is a site code. */
+  book(site: string, plate: string, at: number, hours: number, paise: number): Promise<Bought>
   cancel(id: string): Promise<Plans>
-  buy(plate: string, plan: string, design: Design, paise: number): Promise<Bought>
+  buy(site: string, plate: string, plan: string, design: Design, paise: number): Promise<Bought>
   design(id: string, design: Design): Promise<Plans>
 
   /** Test copy only: a sample slip instead of the camera, and a car that drives in. */

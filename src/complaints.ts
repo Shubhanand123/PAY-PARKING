@@ -86,9 +86,13 @@ export const rateVisit = (db: DB, token: string, score: number, comment?: string
 
 /** Complaint number as people type it: small letters, spaces or missing dashes are fine. */
 export const normComplaintNo = (v: string) => {
-  const m = /^(?:SKC)?C?(\d{4})(\d{3,})$/.exec(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))
-  return m ? `SKC-C-${m[1]}-${m[2]}` : ''
+  // A site other than the first has its digit after the C: SKC-C2-2612-001.
+  const m = /^(?:SKC)?(?:C([2-9])?)?(\d\d(?:0[1-9]|1[0-2]))(\d{3,})$/.exec(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+  return m ? `SKC-C${m[1] ?? ''}-${m[2]}-${m[3]}` : ''
 }
+
+/** The site code of a complaint number (GA1 when it has no digit). */
+export const siteInComplaint = (v: string) => 'GA' + (/^SKC-C(\d)-/.exec(normComplaintNo(v))?.[1] ?? '1')
 
 /** Status check without the slip: the complaint number and the mobile given with it, together, open the ticket page.
  *  One answer for "no such number" and "other mobile", so nobody can find out which complaints exist. */
@@ -121,7 +125,7 @@ export const addComplaint = (db: DB, token: string, input: ComplaintInput, photo
   const { t, name, mobile, message, type } = checkComplaint(db, token, input, photos.length)
   const now = Date.now()
   db.cseq = (db.cseq ?? 0) + 1
-  const c: Complaint = { id: complaintNumber(now, db.cseq), ticketId: t.id, at: now, name, mobile, type, message, photos: photos.slice(0, MAX_PHOTOS), consentAt: now, status: 'new', messages: [], notes: [] }
+  const c: Complaint = { id: complaintNumber(now, db.cseq, db.settings.siteCode), ticketId: t.id, at: now, name, mobile, type, message, photos: photos.slice(0, MAX_PHOTOS), consentAt: now, status: 'new', messages: [], notes: [] }
   ;(db.complaints ??= []).push(c)
   log(db, customer, 'complaint', `Complaint ${c.id} received · ${COMPLAINT_TYPES[type]}${photos.length ? ` · ${photos.length} photo${photos.length > 1 ? 's' : ''}` : ''}`, t.id)
   return { id: c.id }

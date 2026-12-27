@@ -34,7 +34,11 @@ export type Settings = {
   grievanceName?: string  // grievance officer (DPDP Act), shown on the privacy page and complaint form
   grievancePhone?: string
   grievanceEmail?: string
+  areas?: Area[]         // floors and yards with their spaces, shown to the Owner and on the website
+  mapUrl?: string        // Google Maps link for customers
+  hidden?: boolean       // true: the site works for the gates but customers do not see it on the website yet
 }
+export type Area = { name: string; kind: 'car' | 'bus'; spaces: number }
 export type Status = 'inside' | 'paid' | 'exited' | 'cancelled'
 export type Payment = { id: string; ticketId: string; amountPaise: number; method: 'cash' | 'razorpay'; providerPaymentId?: string; at: number; by: string; kind: 'prepaid' | 'exit'; receiptNo: string
   closeId?: string  // cash only: the cash close (day closing) that counted it
@@ -50,6 +54,7 @@ export type Ticket = {
   plate: string         // normalized, e.g. MH12AB1234
   category: string
   site: string
+  siteCode?: string     // only for sites other than the first (GA1)
   entryGate: string; entryBy: string; entryAt: number
   tariffId: string
   prepaidHours: number  // 0 if not pay-at-entry
@@ -348,7 +353,7 @@ function newTicket(db: DB, plate: string, category: string, staffId: string, at:
   const tv = activeTariff(db, at)
   const t: Ticket = {
     id: ticketNumber(db.settings.siteCode ?? 'GA1', at, ++db.seq), token: token(), plate: normPlate(plate), category,
-    site: db.settings.siteName, entryGate: s.gate, entryBy: s.name, entryAt: at, tariffId: tv.id,
+    site: db.settings.siteName, ...(db.settings.siteCode && db.settings.siteCode !== 'GA1' ? { siteCode: db.settings.siteCode } : {}), entryGate: s.gate, entryBy: s.name, entryAt: at, tariffId: tv.id,
     prepaidHours, status: 'inside', prints: 0, rev: 1,
   }
   db.tickets.push(t)
@@ -356,7 +361,7 @@ function newTicket(db: DB, plate: string, category: string, staffId: string, at:
 }
 function addPayment(db: DB, t: Ticket, amountPaise: number, staffId: string, at: number, kind: Payment['kind'], method: Payment['method'] = 'cash') {
   const s = db.staff.find(x => x.id === staffId)!
-  const p: Payment = { id: uid(), ticketId: t.id, amountPaise, method, at, by: s.name, kind, receiptNo: receiptNumber(at, db.rseq = (db.rseq ?? db.payments.length) + 1) }
+  const p: Payment = { id: uid(), ticketId: t.id, amountPaise, method, at, by: s.name, kind, receiptNo: receiptNumber(at, db.rseq = (db.rseq ?? db.payments.length) + 1, db.settings.siteCode) }
   db.payments.push(p)
   return p
 }
@@ -398,11 +403,13 @@ export function makeReceipt(db: DB, t: Ticket, by: string): Receipt {
   }
 }
 
+/** No server: each site has its own copy in this browser (chosen in src/sites-api.ts). */
+export const localKey = (site = localStorage.getItem('parker-site') ?? 'GA1') => site === 'GA1' ? KEY : KEY + '-' + site
 export function load(): DB {
-  try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s) } catch { /* fall through */ }
+  try { const s = localStorage.getItem(localKey()); if (s) return JSON.parse(s) } catch { /* fall through */ }
   const db = seed(false); save(db); return db
 }
-export function save(db: DB) { try { localStorage.setItem(KEY, JSON.stringify(db)) } catch { /* demo only */ } }
+export function save(db: DB) { try { localStorage.setItem(localKey(), JSON.stringify(db)) } catch { /* demo only */ } }
 export function reset() { const db = seed(); save(db); return db }
 
 // ---------- actions (each one is a "server call": re-reads, checks, writes, audits) ----------
@@ -622,7 +629,7 @@ export const publishTariff = (db: DB, s: Staff, graceMin: number, rates: Record<
 
 export const saveSettings = (db: DB, s: Staff, next: Settings) => {
   if (s.role !== 'owner') throw new Refused('Only the Owner can change settings.')
-  const changed = (Object.keys(next) as (keyof Settings)[]).filter(k => next[k] !== db.settings[k])
+  const changed = (Object.keys(next) as (keyof Settings)[]).filter(k => JSON.stringify(next[k]) !== JSON.stringify(db.settings[k]))
   db.settings = next
   if (changed.length) log(db, s, 'settings', `Changed: ${changed.join(', ')}`)
 }

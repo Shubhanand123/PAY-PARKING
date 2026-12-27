@@ -2,12 +2,14 @@
 import { billNow, createEntry, recordExit, runAction, seed, takeCash, type DB, type Ticket } from '../../engine'
 import * as care from '../../complaints'
 import { addBooking, addPass, cancelBooking, quoteBooking, quotePass } from '../../passes'
-import { accountView, answerCar, myPlans, newRows, removeCar, saveSlip, siteInfo, typeCar, type Rows } from '../account'
+import { newSite, siteOf } from '../../sites'
+import { accountViews, allPlans, answerCar, newRows, removeCar, saveSlip, sitesInfo, typeCar, type Rows } from '../account'
 import type { Api, Person, Plans } from './data'
 import { FIRST_DESIGN } from './pass-types'
 
 const MINE = 'GA07AB1234', HOUR = 3600_000, DAY = 24 * HOUR
-let db: DB, rows: Rows, person: Person | null = null, n = 17
+// Two sites, as the owner told us (27 Dec 2026). MLCP's own rates are not known yet: it shows Calangute's.
+let db: DB, mlcp: DB, rows: Rows, person: Person | null = null, n = 17
 const listeners = new Set<(p: Person | null) => void>()
 const tell = () => listeners.forEach(f => f(person))
 const copy = <X>(x: X): X => structuredClone(x)
@@ -21,25 +23,33 @@ function past(from: number, hours: number) {
 }
 function start() {
   db = seed(false); rows = newRows()
-  db.settings = { ...db.settings, siteName: 'PARKER', operator: 'Saroj Kumar Chowdhary', address: '', phone: '', gstin: '30ACWPC7465P1ZY' }
-  db.categories.push({ id: 'bus', name: 'Bus', icon: 'truck', active: true }); db.tariffs[0].rates.bus = { firstHours: 2, firstPaise: 15000, perHourPaise: 5000, capPaise: 100000 }
-  db.tariffs[0].createdAt = 0; db.passSeq = 17
-  const price = (car: number) => ({ bike: car * .4, auto: car * .6, car, suv: car * 1.2, van: car * 1.4, truck: car * 2, bus: car * 3 })
-  db.passPrices = { w: price(30000), m: price(100000), q: price(270000), y: price(1000000) }; db.bookingSpaces = { bike: 20, car: 20, suv: 10, bus: 4 }
+  db.settings = { ...db.settings, siteName: 'Calangute Parking', capacity: 0, operator: 'Saroj Kumar Chowdhary', address: '', phone: '', gstin: '30ACWPC7465P1ZY' }
+  db.categories = [['bike', 'Two-wheeler'], ['auto', 'Rickshaw'], ['car', 'Car'], ['suv', 'Jeep / SUV'], ['van', 'Minibus'], ['truck', 'Bus']].map(([id, name]) => ({ id, name, icon: id, active: true }))
+  const rate = (first: number, hour: number) => ({ firstHours: 4, firstPaise: first * 100, perHourPaise: hour * 100, capPaise: 0 })
+  db.tariffs[0].rates = { bike: rate(10, 5), auto: rate(40, 20), car: rate(40, 20), suv: rate(80, 20), van: rate(80, 20), truck: rate(200, 40) }
+  db.tariffs[0].graceMin = 2; db.tariffs[0].createdAt = 0; db.passSeq = 17
+  const price = (bike: number, auto: number, car: number, suv: number, truck: number) => ({ bike: bike * 100, auto: auto * 100, car: car * 100, suv: suv * 100, van: suv * 100, truck: truck * 100 })
+  db.passPrices = { w: price(149, 399, 799, 1199, 2999), m: price(399, 999, 1999, 2999, 7999), q: price(999, 2499, 4999, 7499, 19999), y: price(3499, 8999, 17999, 26999, 69999) }
+  const floor = (name: string, spaces: number, kind: 'car' | 'bus' = 'car') => ({ name, spaces, kind }), some = (x: Record<string, number>) => ({ car: x.car, suv: x.suv, truck: x.truck })
+  mlcp = newSite(db, office(), 'GA2', { name: 'MLCP Parking', address: '', types: ['car', 'suv', 'truck'], areas: [floor('Ground floor', 87), floor('1st floor', 85), floor('2nd floor', 85), floor('3rd floor', 85), floor('Terrace', 87), floor('Inside the compound', 22), floor('Along the road', 11), floor('Open bus parking', 20, 'bus')] }, Date.now())
+  mlcp.settings.hidden = false; mlcp.tariffs[0].createdAt = 0
+  mlcp.passPrices = Object.fromEntries(Object.entries(db.passPrices).map(([id, x]) => [id, some(x)])); mlcp.bookingSpaces = { car: 40, suv: 10, truck: 5 }
+  db.bookingSpaces = { bike: 20, car: 20, suv: 10, truck: 4 }
   past(Date.now() - 5.2 * DAY, 3.6); past(Date.now() - 2.4 * DAY, 1.5); enter(Date.now() - 140 * 60_000)
 }
 start()
+const all = () => [db, mlcp], at = (code: string) => all().find(x => siteOf(x.settings) === code)!
 const find = (token: string) => { const t = db.tickets.find(x => x.token === token); if (!t) throw new Error('Ticket not found.'); return t }
-const view = () => copy(accountView(db, rows, Date.now()))
+const view = () => copy(accountViews(all(), rows, Date.now()))
 /** Like the server: only this ticket. */
 const page = (t: Ticket): DB => copy({ ...db, tickets: [{ ...t, plate: '••••' + t.plate.slice(-4) }], payments: db.payments.filter(p => p.ticketId === t.id), complaints: care.customerComplaints(db, t) as unknown as care.Complaint[], ratings: (db.ratings ?? []).filter(r => r.ticketId === t.id), audit: [] })
-const plans = () => copy(myPlans(db, 'me', Date.now())) as Plans
-const office = () => db.staff.find(x => x.role === 'owner')!
+const plans = () => copy(allPlans(all(), 'me', Date.now())) as Plans
+function office() { return db.staff.find(x => x.role === 'owner')! }
 const car = (plate: string) => ({ user: 'me', plate, category: rows.cars.find(x => x.plate === plate)!.category, orderId: 'order_' + ++n, paymentId: 'pay_' + n })
 const midnight = (days: number) => Date.parse(new Date(Date.now() + days * DAY).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) + 'T00:00:00+05:30')
 
 export const api: Api = {
-  info: async () => ({ ...siteInfo(db, Date.now()) }),
+  info: async () => copy(sitesInfo(all(), Date.now())),
   slip: async token => page(find(token)),
   rate: async (token, score) => { care.rateVisit(db, token, score); return page(find(token)) },
   complain: async (token, input, photos) => ({ id: care.addComplaint(db, token, input, photos).id, db: page(find(token)) }),
@@ -61,10 +71,10 @@ export const api: Api = {
   removeAccount: async () => { rows = newRows(); person = null; tell() },
 
   myPlans: async () => plans(),
-  book: async (plate, at, hours) => { const c = car(plate), { paise } = quoteBooking(db, 'me', plate, c.category, at, hours, Date.now()); const b = addBooking(db, office(), { ...c, at, hours, paise }, Date.now()); return { plans: plans(), id: b.id } },
-  cancel: async id => { cancelBooking(db, office(), 'me', id, Date.now()); return plans() },
-  buy: async (plate, plan, design) => { const c = car(plate), { paise } = quotePass(db, 'me', plate, c.category, plan, Date.now()); const p = addPass(db, office(), { ...c, plan, design, paise }, Date.now()); return { plans: plans(), id: p.id } },
-  design: async (id, design) => { db.passes!.find(p => p.id === id)!.design = design; return plans() },
+  book: async (site, plate, when, hours) => { const db = at(site), c = car(plate), { paise } = quoteBooking(db, 'me', plate, c.category, when, hours, Date.now()); const b = addBooking(db, office(), { ...c, at: when, hours, paise }, Date.now()); return { plans: plans(), id: b.id } },
+  cancel: async id => { cancelBooking(all().find(x => x.bookings?.some(b => b.id === id))!, office(), 'me', id, Date.now()); return plans() },
+  buy: async (site, plate, plan, design) => { const db = at(site), c = car(plate), { paise } = quotePass(db, 'me', plate, c.category, plan, Date.now()); const p = addPass(db, office(), { ...c, plan, design, paise }, Date.now()); return { plans: plans(), id: p.id } },
+  design: async (id, design) => { all().flatMap(x => x.passes ?? []).find(p => p.id === id)!.design = design; return plans() },
 
   sample: {
     token: () => live().token,
@@ -75,7 +85,7 @@ export const api: Api = {
     fill: () => {
       start(); const now = Date.now(), first = db.tickets[0]
       rows = answerCar(saveSlip(rows, live(), now).rows, live(), true, now); rows = { ...rows, cars: rows.cars.map(c => ({ ...c, since: first.entryAt })) }; rows = typeCar(rows, 'GA03K4821', 'bike', now)
-      void api.buy('GA03K4821', 'm', FIRST_DESIGN, 0); void api.book(MINE, midnight(1) + 10 * HOUR, 4, 0)
+      void api.buy('GA1', 'GA03K4821', 'm', FIRST_DESIGN, 0); void api.book('GA2', MINE, midnight(1) + 10 * HOUR, 4, 0)
       const { id } = care.addComplaint(db, db.tickets[1].token, { name: 'Sample Customer', mobile: '9876543210', type: 'overcharge', message: 'I was charged for one extra hour.', consent: true })
       care.replyComplaint(db, db.staff.find(s => s.role === 'owner')!, id, 'We are checking the exit time with the gate. You will hear from us today.', false)
       person = { name: 'Asha Naik', email: 'asha@example.com' }; tell()

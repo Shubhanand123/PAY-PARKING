@@ -9,6 +9,7 @@
 //    number plate, so receipts need a slip of that vehicle.
 import { billNow, isSupportedPlateFormat, normPlate, type DB, type Ticket } from '../engine.ts'
 import { PLANS } from '../passes.ts'
+import { siteOf, spacesOf } from '../sites.ts'
 import { customerComplaints, type CustomerComplaint } from '../complaints.ts'
 
 export type CarState = 'typed' | 'mine' | 'not_mine'
@@ -17,7 +18,7 @@ export type Car = { plate: string; category: string; state: CarState; since: num
 export type Saved = { token: string; at: number }
 export type Rows = { cars: Car[]; saved: Saved[] }
 
-export type Receipt = { token: string; id: string; plate: string; category: string; entryAt: number; exitAt?: number; status: Ticket['status']; paise: number }
+export type Receipt = { token: string; id: string; site: string; plate: string; category: string; entryAt: number; exitAt?: number; status: Ticket['status']; paise: number }
 export type AccountView = { cars: Car[]; receipts: Receipt[]; complaints: (CustomerComplaint & { token: string })[] }
 
 export const MAX_CARS = 10
@@ -71,15 +72,23 @@ export function accountView(db: DB, rows: Rows, now: number, old: Ticket[] = [])
   return {
     cars: rows.cars.filter(c => c.state !== 'not_mine'),
     receipts: tickets.map(t => ({
-      token: t.token, id: t.id, plate: t.plate, category: t.category, entryAt: t.entryAt, status: t.status,
+      token: t.token, id: t.id, site: t.site, plate: t.plate, category: t.category, entryAt: t.entryAt, status: t.status,
       ...(t.exitAt ? { exitAt: t.exitAt } : {}), paise: t.status === 'inside' && db.tariffs.some(x => x.id === t.tariffId) ? billNow(db, t, now).duePaise : t.totalPaise ?? 0,
     })),
     complaints: tickets.flatMap(t => customerComplaints(db, t).map(c => ({ ...c, token: t.token }))).sort((a, b) => b.at - a.at),
   }
 }
 
+/** The same for several sites: every receipt and complaint of this person, wherever the car was parked. */
+export function accountViews(dbs: DB[], rows: Rows, now: number, old: Ticket[] = []): AccountView {
+  const live = new Set(dbs.flatMap(db => db.tickets.map(t => t.token)))
+  const all = dbs.map((db, i) => accountView(db, rows, now, i ? [] : old.filter(t => !live.has(t.token))))
+  return { cars: all[0].cars, receipts: all.flatMap(v => v.receipts).sort((a, b) => b.entryAt - a.entryAt).slice(0, 100), complaints: all.flatMap(v => v.complaints).sort((a, b) => b.at - a.at) }
+}
+
 /** What anybody may see without a slip: the name, how to reach the office, and today's rates. */
 export type SiteInfo = {
+  code: string; mapUrl: string; carSpaces: number; busSpaces: number
   siteName: string; address: string; phone: string; operator: string; gstin: string; graceMin: number
   rates: { id: string; name: string; firstHours: number; firstPaise: number; perHourPaise: number; capPaise: number }[]
   /** Passes on sale: price in paise by vehicle type. Empty until the Owner sets prices. */
@@ -87,20 +96,31 @@ export type SiteInfo = {
   /** Vehicle types that can be booked. Empty until the Owner opens booking. */
   booking: string[]
 }
+/** The first site, with all sites open to customers (the first one included). */
+export type SitesInfo = SiteInfo & { sites: SiteInfo[] }
+export function sitesInfo(dbs: DB[], now: number, canPay = true): SitesInfo {
+  const [home, ...rest] = dbs.map(db => siteInfo(db, now, canPay))
+  return { ...home, sites: [home, ...rest.filter((_, i) => !dbs[i + 1].settings.hidden)] }
+}
 export function siteInfo(db: DB, now: number, canPay = true): SiteInfo {
   const { siteName, address, operator, gstin } = db.settings
   const phone = '' // owner, 27 Dec 2026: no gate number on the website yet. When there is one, return db.settings.phone here.
   const tariff = [...db.tariffs].filter(t => t.createdAt <= now).sort((a, b) => b.version - a.version)[0] ?? db.tariffs[0]
-  return { siteName, address, phone, operator, gstin: gstin ?? '', graceMin: tariff.graceMin,
+  return { code: siteOf(db.settings), mapUrl: db.settings.mapUrl ?? '', carSpaces: spacesOf(db.settings.areas, 'car') || db.settings.capacity, busSpaces: spacesOf(db.settings.areas, 'bus'),
+    siteName, address, phone, operator, gstin: gstin ?? '', graceMin: tariff.graceMin,
     rates: db.categories.filter(c => c.active && tariff.rates[c.id]).map(c => ({ id: c.id, name: c.name, ...tariff.rates[c.id] })),
     passes: canPay ? PLANS.map(p => ({ ...p, prices: Object.fromEntries(db.categories.filter(c => c.active && db.passPrices?.[p.id]?.[c.id]).map(c => [c.id, db.passPrices![p.id][c.id]])) })).filter(p => Object.keys(p.prices).length) : [],
     booking: canPay ? db.categories.filter(c => c.active && tariff.rates[c.id] && db.bookingSpaces?.[c.id]).map(c => c.id) : [] }
 }
 
 /** This person's bookings still to come and passes still running. */
-export type MyBooking = { id: string; plate: string; at: number; hours: number; paise: number }
-export type MyPass = { id: string; no: string; plate: string; category: string; name: string; days: number; from: number; till: number; design: string }
+export type MyBooking = { id: string; site: string; plate: string; at: number; hours: number; paise: number }
+export type MyPass = { id: string; site: string; no: string; plate: string; category: string; name: string; days: number; from: number; till: number; design: string }
 export const myPlans = (db: DB, user: string, now: number): { bookings: MyBooking[]; passes: MyPass[] } => ({
-  bookings: (db.bookings ?? []).filter(b => b.user === user && b.status === 'booked' && b.at + b.hours * 3600_000 > now).sort((a, b) => a.at - b.at).map(({ id, plate, at, hours, paise }) => ({ id, plate, at, hours, paise })),
-  passes: (db.passes ?? []).filter(p => p.user === user && p.till >= now).sort((a, b) => a.from - b.from).map(({ id, no, plate, category, name, days, from, till, design }) => ({ id, no, plate, category, name, days, from, till, design })),
+  bookings: (db.bookings ?? []).filter(b => b.user === user && b.status === 'booked' && b.at + b.hours * 3600_000 > now).sort((a, b) => a.at - b.at).map(({ id, plate, at, hours, paise }) => ({ id, site: db.settings.siteName, plate, at, hours, paise })),
+  passes: (db.passes ?? []).filter(p => p.user === user && p.till >= now).sort((a, b) => a.from - b.from).map(({ id, no, plate, category, name, days, from, till, design }) => ({ id, site: db.settings.siteName, no, plate, category, name, days, from, till, design })),
 })
+export function allPlans(dbs: DB[], user: string, now: number): ReturnType<typeof myPlans> {
+  const all = dbs.map(db => myPlans(db, user, now))
+  return { bookings: all.flatMap(p => p.bookings).sort((a, b) => a.at - b.at), passes: all.flatMap(p => p.passes).sort((a, b) => a.from - b.from) }
+}

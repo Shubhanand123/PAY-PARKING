@@ -62,3 +62,9 @@ Commits end with the Co-Authored-By/Claude-Session lines the session gives. Neve
 - Booking money moves to the ticket at entry ("Paid in booking"). Cancelled before the start: full refund. No-show: no refund.
 - If a page is closed before it can tell us about the payment, the webhook, the keep-awake ping or the next visit settles the order.
 - Pass money is shown only on that Owner page, not in the day closing or the reports.
+
+## Several sites: Calangute (GA1) and MLCP (GA2) (27 Dec 2026, built, NOT live)
+- Rules in `src/sites.ts`; Owner screens in `src/OwnerSites.tsx`. GA1 stays in `parking_runtime`; other sites are rows in `parking_site_runtime`, each with its own rates, tickets, passes, booking spaces and history. Numbers of other sites carry the digit: `SKC-GA2-…`, `SKC-R2-…`, `SKC-P2-…`.
+- A POS belongs to one site (`parking_devices.site`). The Owner sends `site` with each request. The website asks for the site before a pass or a booking; a pass works at its own site only.
+- To go live: 1) migration `202612270003_sites.sql`, 2) deploy the `parking` function, 3) merge. Then the Owner adds MLCP in Owner, "Add a site", sets its rates, passes and booking spaces, and turns on "Show this site to customers".
+- MLCP spaces (owner): ground 87, 1st to 3rd 85 each, terrace 87, inside the compound 22, along the road 11 = 462 cars; open bus parking 20. MLCP's address, map link, rates and booking counts are still needed; the test copy uses Calangute's rates.
