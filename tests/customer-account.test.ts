@@ -17,32 +17,42 @@ test('account: a scanned slip is saved, a car of theirs saves its later visits, 
   const scan = account.saveSlip(rows, first, now); rows = scan.rows
   assert.equal(scan.ask, true)
   assert.deepEqual(account.accountView(db, rows, now).receipts.map(r => r.token), [first.token], 'only the slip before the answer')
-  rows = account.answerCar(rows, first, true, now)
+  rows = account.answerCar(rows, first, true)
   assert.equal(account.saveSlip(rows, first, now).ask, false, 'asked once')
   leave(db, first); first.entryAt = now - 3 * HOUR; rows = { ...rows, cars: rows.cars.map(c => ({ ...c, since: first.entryAt })) }
   const second = enter(db, 'GA07AB1234')
   const seen = account.accountView(db, rows, Date.now()).receipts.map(r => r.token)
   assert.ok(seen.includes(second.token) && seen.includes(first.token))
-  assert.ok(!seen.includes(older.token), 'visits before the car was added never open')
+  assert.ok(seen.includes(older.token), 'finished visits from before open too')
   assert.ok(!seen.includes(other.token))
 })
 
-test('account: a typed number never opens receipts, and "No" is not asked again', () => {
-  const db = seed(false), now = Date.now(), t = enter(db, 'GA07AB1234')
+test('account: a typed number opens finished visits only, and "No" is not asked again', () => {
+  const db = seed(false), now = Date.now(), before = enter(db, 'GA07AB1234'); leave(db, before)
+  const t = enter(db, 'GA07AB1234')
+  care.addComplaint(db, before.token, { name: 'Asha Naik', mobile: '9822012345', type: 'overcharge', message: 'One hour too many', consent: true })
   let rows = account.typeCar(account.newRows(), 'ga 07 ab 1234', 'car', now - HOUR)
-  assert.equal(account.accountView(db, rows, now).receipts.length, 0)
+  const typed = account.accountView(db, rows, now)
+  assert.deepEqual(typed.receipts.map(r => r.token), [before.token], 'the visit going on stays hidden: its token is the exit slip')
+  assert.equal(typed.complaints.length, 0, 'complaints need the slip')
+  // The link of a finished visit is in that list, so it must not open the visit going on.
+  assert.equal(account.saveSlip(rows, before, now).ask, false)
+  for (const from of [rows, account.newRows()]) {
+    const claimed = account.answerCar(account.saveSlip(from, before, now).rows, before, true)
+    assert.ok(!account.accountView(db, claimed, now).receipts.some(r => r.token === t.token), 'a finished visit never proves the car')
+  }
+  const scanned = account.saveSlip(rows, t, now); assert.equal(scanned.ask, true)
+  assert.equal(account.accountView(db, account.answerCar(scanned.rows, t, true), now).cars[0].state, 'mine')
   assert.throws(() => account.typeCar(rows, 'GA07AB1234', 'car', now), /already added/)
   assert.throws(() => account.typeCar(rows, 'hello', 'car', now), /Check the number/)
-  rows = account.answerCar(account.saveSlip(rows, t, now).rows, t, false, now)
+  rows = account.answerCar(account.saveSlip(rows, t, now).rows, t, false)
   assert.equal(account.saveSlip(rows, t, now).ask, false)
   const view = account.accountView(db, rows, now)
   assert.equal(view.cars.length, 0); assert.equal(view.receipts.length, 1)
 })
 
-test('account: an old slip cannot claim a car, and there is a limit on cars', () => {
-  const db = seed(false), now = Date.now(), t = enter(db, 'GA07AB1234'); leave(db, t); t.exitAt = now - 8 * DAY
-  assert.equal(account.saveSlip(account.newRows(), t, now).ask, false)
-  assert.throws(() => account.answerCar(account.newRows(), t, true, now), /too old/)
+test('account: there is a limit on cars', () => {
+  const now = Date.now()
   let rows = account.newRows()
   for (let i = 0; i < account.MAX_CARS; i++) rows = account.typeCar(rows, 'GA07AB10' + String(i).padStart(2, '0'), 'car', now)
   assert.throws(() => account.typeCar(rows, 'GA07AB2000', 'car', now), /You can keep/)
@@ -51,6 +61,7 @@ test('account: an old slip cannot claim a car, and there is a limit on cars', ()
 test('server: customer account needs its own login, keeps each person apart, and never touches office logins', async () => {
   const db = seed(false), slip = enter(db, 'GA07AB1234')
   care.addComplaint(db, slip.token, { name: 'Asha Naik', mobile: '9822012345', type: 'overcharge', message: 'One hour too many', consent: true })
+  const old = { ...slip, id: 'SKC-GA2-2610-00001-1', token: 'b'.repeat(32), site: 'MLCP Parking', siteCode: 'GA2', status: 'exited', entryAt: Date.now() - 90 * DAY, exitAt: Date.now() - 90 * DAY + HOUR, totalPaise: 4000 }
   type Row = Record<string, string>
   const tables: Record<string, Row[]> = { customer_cars: [], customer_receipts: [] }, deleted: string[] = []
   const people: Record<string, object> = {
@@ -63,6 +74,7 @@ test('server: customer account needs its own login, keeps each person apart, and
   globalThis.fetch = async (resource, options) => {
     const url = new URL(String(resource)), table = tables[url.pathname.replace('/rest/v1/', '')]
     if (url.pathname === '/rest/v1/parking_runtime') return Response.json([{ db, version: 1 }])
+    if (url.pathname === '/rest/v1/parking_ticket_history' && url.searchParams.get('plate') === 'eq.GA07AB1234') { assert.equal(url.searchParams.get('site'), null); return Response.json([{ data: old }]) }
     if (url.pathname === '/auth/v1/user') { const who = people[new Headers(options?.headers).get('Authorization')?.slice(7) ?? '']; return who ? Response.json(who) : new Response('{}', { status: 401 }) }
     if (url.pathname.startsWith('/auth/v1/admin/users/') && options?.method === 'DELETE') { deleted.push(url.pathname.split('/').at(-1)!); return Response.json({}) }
     if (table) {
@@ -91,8 +103,11 @@ test('server: customer account needs its own login, keeps each person apart, and
   assert.equal((await call('asha', 'myScan', slip.token)).body.result.ask, false)
   assert.deepEqual((await call('rohan', 'myAccount')).body.result.account, { cars: [], receipts: [], complaints: [] })
   const typed = await call('rohan', 'myAddCar', 'GA 07 AB 1234', 'car')
-  assert.equal(typed.status, 200); assert.equal(typed.body.result.account.receipts.length, 0, 'typing a number shows nothing')
+  assert.equal(typed.status, 200); assert.equal(typed.body.result.account.receipts.length, 0, 'a car parked now needs its slip')
   assert.equal((await call('rohan', 'myAddCar', 'GA07AB1234', 'car')).status, 409)
+  db.archivedBefore = Date.now() - 40 * DAY
+  const seen = (await call('rohan', 'myAccount')).body.result.account
+  assert.deepEqual(seen.receipts.map((r: { site: string; token: string }) => [r.site, r.token]), [['MLCP Parking', old.token]], 'permanent history of every site')
   assert.equal((await call('rohan', 'myAddCar', 'GA07AB1235', 'rocket')).status, 400)
   assert.equal((await call('asha', 'myRemoveCar', 'GA07AB1234')).body.result.account.cars.length, 0)
   assert.equal(tables.customer_cars.length, 1, "the other person's car stays")

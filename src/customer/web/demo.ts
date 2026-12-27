@@ -15,12 +15,12 @@ const listeners = new Set<(p: Person | null) => void>()
 const tell = () => listeners.forEach(f => f(person))
 const copy = <X>(x: X): X => structuredClone(x)
 const live = () => db.tickets.filter(t => t.plate === MINE).at(-1)!
-function enter(at: number) { const t = runAction(db, 'ravi', createEntry, MINE, 'car', 0).ticket; t.entryAt = at; return t }
-function leave(t: Ticket) { const due = billNow(db, t, Date.now()).duePaise; if (due) runAction(db, 'sunil', takeCash, t.id, t.rev, due); runAction(db, 'sunil', recordExit, t.id) }
+function enter(at: number, x = db) { const t = runAction(x, 'ravi', createEntry, MINE, 'car', 0).ticket; t.entryAt = at; return t }
+function leave(t: Ticket, x = db) { const due = billNow(x, t, Date.now()).duePaise; if (due) runAction(x, 'sunil', takeCash, t.id, t.rev, due); runAction(x, 'sunil', recordExit, t.id) }
 /** A visit that ended earlier. */
-function past(from: number, hours: number) {
-  const t = enter(Date.now() - hours * HOUR); leave(t); const back = Date.now() - hours * HOUR - from
-  t.entryAt -= back; t.exitAt! -= back; if (t.billedAt) t.billedAt -= back; for (const p of db.payments) if (p.ticketId === t.id) p.at -= back
+function past(from: number, hours: number, x = db) {
+  const t = enter(Date.now() - hours * HOUR, x); leave(t, x); const back = Date.now() - hours * HOUR - from
+  t.entryAt -= back; t.exitAt! -= back; if (t.billedAt) t.billedAt -= back; for (const p of x.payments) if (p.ticketId === t.id) p.at -= back
 }
 function start() {
   db = seed(false); rows = newRows()
@@ -38,14 +38,16 @@ function start() {
   db.settings.areas = [floor('Two-wheelers', 60, 'bike'), floor('Cars', 40), floor('Buses', 6, 'bus')]; db.bookingOpen = ['bike', 'car', 'suv', 'truck']
   // Cars already inside, so the number of spaces is not a round one.
   for (let i = 0; i < 306; i++) runAction(mlcp, 'ravi', createEntry, 'GA0' + (1 + i % 9) + 'ZA' + (1000 + i), i < 6 ? 'truck' : 'car', 0)
+  for (const [days, hours] of [[41, 2.2], [27, 5.5], [12, 3.1]]) past(Date.now() - days * DAY, hours, mlcp)
   past(Date.now() - 5.2 * DAY, 3.6); past(Date.now() - 2.4 * DAY, 1.5); enter(Date.now() - 140 * 60_000)
 }
 start()
 const all = () => [db, mlcp], at = (code: string) => all().find(x => siteOf(x.settings) === code)!
-const find = (token: string) => { const t = db.tickets.find(x => x.token === token); if (!t) throw new Error('Ticket not found.'); return t }
+const holder = (t: Ticket) => all().find(x => x.tickets.includes(t))!
+const find = (token: string) => { const t = all().flatMap(x => x.tickets).find(x => x.token === token); if (!t) throw new Error('Ticket not found.'); return t }
 const view = () => copy(accountViews(all(), rows, Date.now()))
 /** Like the server: only this ticket. */
-const page = (t: Ticket): DB => copy({ ...db, tickets: [{ ...t, plate: '••••' + t.plate.slice(-4) }], payments: db.payments.filter(p => p.ticketId === t.id), complaints: care.customerComplaints(db, t) as unknown as care.Complaint[], ratings: (db.ratings ?? []).filter(r => r.ticketId === t.id), audit: [] })
+const page = (t: Ticket, db = holder(t)): DB => copy({ ...db, tickets: [{ ...t, plate: '••••' + t.plate.slice(-4) }], payments: db.payments.filter(p => p.ticketId === t.id), complaints: care.customerComplaints(db, t) as unknown as care.Complaint[], ratings: (db.ratings ?? []).filter(r => r.ticketId === t.id), audit: [] })
 const plans = () => copy(allPlans(all(), 'me', Date.now())) as Plans
 function office() { return db.staff.find(x => x.role === 'owner')! }
 const car = (plate: string) => ({ user: 'me', plate, category: rows.cars.find(x => x.plate === plate)!.category, orderId: 'order_' + ++n, paymentId: 'pay_' + n })
@@ -68,7 +70,7 @@ export const api: Api = {
 
   account: async () => view(),
   scan: async token => { const t = find(token), r = saveSlip(rows, t, Date.now()); rows = r.rows; return { ask: r.ask, plate: t.plate, category: t.category, account: view() } },
-  answer: async (token, mine) => { rows = answerCar(rows, find(token), mine, Date.now()); return view() },
+  answer: async (token, mine) => { rows = answerCar(rows, find(token), mine); return view() },
   addCar: async (plate, category) => { rows = typeCar(rows, plate, category, Date.now()); return view() },
   removeCar: async plate => { rows = removeCar(rows, plate); return view() },
   removeAccount: async () => { rows = newRows(); person = null; tell() },
@@ -84,11 +86,11 @@ export const api: Api = {
     token: () => live().token,
     arrive: () => {
       if (!person) { person = { name: 'Asha Naik', email: 'asha@example.com' }; tell() }
-      rows = answerCar(saveSlip(rows, live(), Date.now()).rows, live(), true, Date.now()); if (live().status === 'inside') leave(live()); enter(Date.now())
+      rows = answerCar(saveSlip(rows, live(), Date.now()).rows, live(), true); if (live().status === 'inside') leave(live()); enter(Date.now())
     },
     fill: () => {
       start(); const now = Date.now(), first = db.tickets[0]
-      rows = answerCar(saveSlip(rows, live(), now).rows, live(), true, now); rows = { ...rows, cars: rows.cars.map(c => ({ ...c, since: first.entryAt })) }; rows = typeCar(rows, 'GA03K4821', 'bike', now)
+      rows = answerCar(saveSlip(rows, live(), now).rows, live(), true); rows = { ...rows, cars: rows.cars.map(c => ({ ...c, since: first.entryAt })) }; rows = typeCar(rows, 'GA03K4821', 'bike', now)
       void api.buy('GA1', 'GA03K4821', 'm', FIRST_DESIGN, 0); void api.book('GA2', MINE, midnight(1) + 10 * HOUR, 4, 0)
       const { id } = care.addComplaint(db, db.tickets[1].token, { name: 'Sample Customer', mobile: '9876543210', type: 'overcharge', message: 'I was charged for one extra hour.', consent: true })
       care.replyComplaint(db, db.staff.find(s => s.role === 'owner')!, id, 'We are checking the exit time with the gate. You will hear from us today.', false)

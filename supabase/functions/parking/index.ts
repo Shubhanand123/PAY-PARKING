@@ -775,10 +775,10 @@ async function customerHistory(dbs: parking.DB[], rows: account.Rows) {
   const before = Math.max(...dbs.map(db => db.archivedBefore ?? 0))
   if (!before) return []
   const live = new Set(dbs.flatMap(db => db.tickets.map(t => t.token))), path = 'parking_ticket_history?select=data&order=entry_at.desc&limit=100&'
-  const tokens = rows.saved.map(s => s.token).filter(t => !live.has(t)), cars = rows.cars.filter(c => c.state === 'mine' && c.since < before)
+  const tokens = rows.saved.map(s => s.token).filter(t => !live.has(t)), cars = rows.cars.filter(c => c.state !== 'not_mine')
   const parts = await Promise.all([
     ...(tokens.length ? [database<Array<{ data: parking.Ticket }>>(path + 'token=in.(' + tokens.slice(0, 100).join(',') + ')')] : []),
-    ...cars.map(c => database<Array<{ data: parking.Ticket }>>(path + 'plate=eq.' + c.plate + '&entry_at=gte.' + new Date(c.since).toISOString())),
+    ...cars.map(c => database<Array<{ data: parking.Ticket }>>(path + 'plate=eq.' + c.plate)),
   ])
   return parts.flat().map(r => r.data)
 }
@@ -904,7 +904,7 @@ async function customerAccount(request: Request, action: string, args: unknown[]
       const kept = account.saveSlip(rows, ticket, now)
       if (action === 'myScan') { await save(kept.rows); extra = { ask: kept.ask, plate: ticket.plate, category: ticket.category } }
       else if (typeof second !== 'boolean') return reply({ error: 'Choose yes or no.' }, 400)
-      else await save(account.answerCar(kept.rows, ticket, second, now))
+      else await save(account.answerCar(kept.rows, ticket, second))
     } else if (action === 'myAddCar') {
       if (typeof first !== 'string' || first.length > 20 || !db.categories.some(c => c.id === second && c.active)) return reply({ error: 'Enter the vehicle number and choose its type.' }, 400)
       await save(account.typeCar(rows, first, second as string, now))

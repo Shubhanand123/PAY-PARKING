@@ -196,7 +196,7 @@ export const setComplaintStatus = (db: DB, s: Staff, id: string, status: string)
 /** What the customer page may see: their own complaints on this ticket, without internal notes. */
 export function customerComplaints(db: DB, t: Ticket) {
   return (db.complaints ?? []).filter(c => c.ticketId === t.id)
-    .map(({ notes: _notes, mobile, photos, ...c }) => ({ ...c, mobile: '••••••' + String(mobile).slice(-4), photos: Array.isArray(photos) ? photos.length : Number(photos) || 0 }))
+    .map(({ notes: _notes, mobile, photos, ...c }) => ({ ...c, name: '', mobile: '••••••' + String(mobile).slice(-4), photos: Array.isArray(photos) ? photos.length : Number(photos) || 0 }))
 }
 export type CustomerComplaint = ReturnType<typeof customerComplaints>[number]
 

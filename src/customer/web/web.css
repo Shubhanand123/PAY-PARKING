@@ -76,7 +76,7 @@ input[type=file]{font-size:15px;padding:12px}
 .slots .on{background:#fff;color:#1b46b8;--m:clamp(40px,3.5vw,54px);overflow:hidden}.slots .on strong{font-size:clamp(80px,8.4vw,132px);line-height:.8}.slots .on .ride{align-self:center;margin:2px 0 6px}
 .garage{display:grid;grid-template-columns:1.6fr 1fr;gap:clamp(32px,5vw,80px);padding-top:clamp(36px,4vw,56px)}.d2 .garage h2{font-size:34px;margin-bottom:16px}
 .garage ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:24px 44px;align-items:flex-end}.garage li{display:grid;gap:3px;justify-items:start;--m:26px}.garage li .ride{margin-bottom:8px}.garage li>b{font:700 28px/1 Road,Impact,sans-serif}
-.garage dl{display:grid}.garage dl div{display:grid;grid-template-columns:9.5em 1fr;padding:11px 0;border-bottom:2px solid #6f94e6}.garage dd{margin:0;font-weight:700}
+.garage dl{display:grid}.garage dl div{display:grid;grid-template-columns:9.5em 1fr;padding:11px 0;border-bottom:2px solid #6f94e6}.garage dt small{display:block;font-size:14px}.garage dd{margin:0;font-weight:700}
 /* the whole floor, both rows of bays, fits the first screen: 34.8 x 15 m picture, no wider than the height left under the header and the question allows */
 .lot{position:relative;container-type:inline-size;width:min(100%,max(720px,(100svh - var(--over))*2.32));margin:0 auto}.lot img{width:100%;height:auto}.lot picture{display:block}
 .d2 .top{--over:182px}.d2 .top:not(.has) .hd{padding-block:12px}.d2 .top:not(.has) .ask{font-size:clamp(40px,min(5.4vw,9svh),84px)!important;padding-bottom:16px}

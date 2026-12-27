@@ -3,10 +3,11 @@
 //
 // Owner's flow (26 Dec 2026):
 //  * Scanning a slip opens its receipt. When signed in, that receipt is saved.
-//  * The first time a number is scanned we ask once "Is this your car?". Yes: every later visit is saved by itself.
+//  * The first time a number is scanned we ask once "Is this your car?". Yes: its visits are saved by themselves.
 //    No: only the scanned receipt is kept, and we do not ask again.
-//  * A number can also be typed, for bookings and passes. A typed number NEVER opens receipts: anyone can read a
-//    number plate, so receipts need a slip of that vehicle.
+//  * A number can also be typed. Changed by the owner on 27 Dec 2026: a typed number opens the FINISHED visits of that
+//    vehicle at every site (before that it opened nothing). A visit still going on opens only with its slip: its token
+//    is the slip's QR, so showing it to anyone who can read a number plate would give them the exit slip of that car.
 import { billNow, isSupportedPlateFormat, normPlate, type DB, type Ticket } from '../engine.ts'
 import { PLANS } from '../passes.ts'
 import { siteOf, spacesOf } from '../sites.ts'
@@ -14,7 +15,7 @@ import { leftToBook, spacesFor, kindOf, type PosState } from '../spaces.ts'
 import { customerComplaints, type CustomerComplaint } from '../complaints.ts'
 
 export type CarState = 'typed' | 'mine' | 'not_mine'
-/** since: visits that began from this moment on are saved by themselves (state "mine" only). */
+/** since: a visit still going on shows only when it began from this moment on (state "mine" only). */
 export type Car = { plate: string; category: string; state: CarState; since: number }
 export type Saved = { token: string; at: number }
 export type Rows = { cars: Car[]; saved: Saved[] }
@@ -23,9 +24,6 @@ export type Receipt = { token: string; id: string; site: string; plate: string; 
 export type AccountView = { cars: Car[]; receipts: Receipt[]; complaints: (CustomerComplaint & { token: string })[] }
 
 export const MAX_CARS = 10
-const DAY = 86400_000
-/** A slip older than this cannot be used to follow a vehicle's later visits (somebody else's old slip). */
-export const CLAIM_DAYS = 7
 
 export class Problem extends Error {}
 
@@ -35,21 +33,20 @@ export const newRows = (): Rows => ({ cars: [], saved: [] })
 export function saveSlip(rows: Rows, t: Ticket, now: number): { rows: Rows; ask: boolean } {
   const saved = rows.saved.some(s => s.token === t.token) ? rows.saved : [{ token: t.token, at: now }, ...rows.saved]
   const known = rows.cars.find(c => c.plate === t.plate)
-  return { rows: { ...rows, saved }, ask: (!known || known.state === 'typed') && canClaim(t, now) }
+  return { rows: { ...rows, saved }, ask: !known || (known.state === 'typed' && t.status === 'inside') }
 }
-export const canClaim = (t: Ticket, now: number) => now - (t.exitAt ?? now) < CLAIM_DAYS * DAY
 
 const put = (rows: Rows, car: Car): Rows => {
   if (!rows.cars.some(c => c.plate === car.plate) && rows.cars.filter(c => c.state !== 'not_mine').length >= MAX_CARS) throw new Problem(`You can keep ${MAX_CARS} vehicles. Remove one first.`)
   return { ...rows, cars: [...rows.cars.filter(c => c.plate !== car.plate), car] }
 }
 
-/** The answer to "Is this your car?". The scanned visit itself counts, older ones never do. */
-export function answerCar(rows: Rows, t: Ticket, mine: boolean, now: number): Rows {
-  if (mine && !canClaim(t, now)) throw new Problem('This slip is too old to add the car. Scan the slip from your next visit.')
+/** The answer to "Is this your car?". Only a slip of a visit still going on proves the car is with them ("mine");
+ *  the link of a finished visit can come from the list of a typed number, so it counts as typing the number. */
+export function answerCar(rows: Rows, t: Ticket, mine: boolean): Rows {
   const old = rows.cars.find(c => c.plate === t.plate)
-  if (mine && old?.state === 'mine') return rows
-  return put(rows, { plate: t.plate, category: t.category, state: mine ? 'mine' : 'not_mine', since: t.entryAt })
+  if (mine && (old?.state === 'mine' || (old?.state === 'typed' && t.status !== 'inside'))) return rows
+  return put(rows, { plate: t.plate, category: t.category, state: !mine ? 'not_mine' : t.status === 'inside' ? 'mine' : 'typed', since: t.entryAt })
 }
 
 export function typeCar(rows: Rows, input: string, category: string, now: number): Rows {
@@ -62,9 +59,9 @@ export function typeCar(rows: Rows, input: string, category: string, now: number
 
 export const removeCar = (rows: Rows, plate: string): Rows => ({ ...rows, cars: rows.cars.filter(c => c.plate !== plate) })
 
-/** May this person see this ticket? Only a slip they scanned, or a visit of their own car since they added it. */
+/** May this person see this ticket? A slip they scanned, a finished visit of a vehicle they added, or a visit going on of a car that is "mine". */
 export const canSee = (rows: Rows, t: Ticket) => rows.saved.some(s => s.token === t.token)
-  || rows.cars.some(c => c.state === 'mine' && c.plate === t.plate && t.entryAt >= c.since)
+  || rows.cars.some(c => c.plate === t.plate && (c.state === 'mine' ? t.status !== 'inside' || t.entryAt >= c.since : c.state === 'typed' && t.status !== 'inside'))
 
 /** `old`: tickets no longer in the live records (permanent history). The live copy of a ticket always wins. */
 export function accountView(db: DB, rows: Rows, now: number, old: Ticket[] = []): AccountView {
@@ -76,7 +73,8 @@ export function accountView(db: DB, rows: Rows, now: number, old: Ticket[] = [])
       token: t.token, id: t.id, site: t.site, plate: t.plate, category: t.category, entryAt: t.entryAt, status: t.status,
       ...(t.exitAt ? { exitAt: t.exitAt } : {}), paise: t.status === 'inside' && db.tariffs.some(x => x.id === t.tariffId) ? billNow(db, t, now).duePaise : t.totalPaise ?? 0,
     })),
-    complaints: tickets.flatMap(t => customerComplaints(db, t).map(c => ({ ...c, token: t.token }))).sort((a, b) => b.at - a.at),
+    // Complaints are personal: only with the slip, or for a car that is "mine". Never for a number that was just typed.
+    complaints: tickets.filter(t => rows.saved.some(s => s.token === t.token) || rows.cars.some(c => c.state === 'mine' && c.plate === t.plate && t.entryAt >= c.since)).flatMap(t => customerComplaints(db, t).map(c => ({ ...c, token: t.token }))).sort((a, b) => b.at - a.at),
   }
 }
 

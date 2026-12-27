@@ -34,12 +34,12 @@ function Add({ then }: { then?: Then }) {
     void run(async () => { setAccount(await api.addCar(p, String(f.get('type')))); if (then) act(then); else open({ k: 'added', plate: p }) })
   }
   return <><h2>{then && !account.cars.length ? 'Which car is it for?' : 'Add your car'}</h2>
-    <button type="button" className="way" onClick={() => open({ k: 'scan', add: true, then })}><Ico n="qr" /><span><b>Scan a receipt</b>We read the number from it, and its receipts open too.</span></button><p className="or">or type the number</p>
+    <button type="button" className="way" onClick={() => open({ k: 'scan', add: true, then })}><Ico n="qr" /><span><b>Scan a receipt</b>We read the number from it. Its bill opens too, if it is parked now.</span></button><p className="or">or type the number</p>
     <form onSubmit={e => { e.preventDefault(); send(new FormData(e.currentTarget)) }}><label>Vehicle number<input className="plate" name="plate" placeholder="GA 07 AB 1234" autoComplete="off" autoCapitalize="characters" spellCheck={false} required /></label>
       <label>Type<select name="type" defaultValue="car">{typesOf(sites).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label><Err>{error}</Err><button className="b main" disabled={busy}>Add this car</button>
-      <p className="fine">Receipts open only after you scan a slip of this car, so nobody else can see them.</p></form></>
+      <p className="fine">Its past receipts open right away, from every PARKER site. If it is parked now, scan its slip to see that bill.</p></form></>
 }
-const Added = ({ p }: { p: string }) => { const o = useOpen(), any = o.book || o.pass; return <><h2>{plate(p)} is added</h2><p>{any ? 'What do you want to do now?' : 'Scan a slip of this car and its receipts stay here.'}</p>{o.book && <B a="book" ic="cal">Book a space</B>}{o.pass && <B a="pass" cls={o.book ? 'line' : 'main'} ic="key">Get a pass</B>}<B a="my" cls={any ? 'line' : 'main'} ic="user">Open My parking</B></> }
+const Added = ({ p }: { p: string }) => { const o = useOpen(), { account } = useSite(), any = o.book || o.pass, n = account.receipts.filter(r => r.plate === p).length; return <><h2>{plate(p)} is added</h2><p>{n ? `We found ${n === 1 ? '1 past receipt' : n >= 100 ? 'its last 100 receipts' : n + ' past receipts'}.` : 'No past receipts yet. After each visit, the receipt comes to My parking by itself.'}</p>{n > 0 && <B a="my" ic="user">{n === 1 ? 'See the receipt' : 'See the receipts'}</B>}{o.book && <B a="book" cls={n ? 'line' : 'main'} ic="cal">Book a space</B>}{o.pass && <B a="pass" cls={n || o.book ? 'line' : 'main'} ic="key">Get a pass</B>}{!n && <B a="my" cls={any ? 'line' : 'main'} ic="user">Open My parking</B>}</> }
 
 /** First the site, then the rest: each site has its own prices and spaces. With one site there is nothing to choose. */
 function AtSite({ what, children }: { what: Then; children: (site: SiteInfo) => React.ReactNode }) {
@@ -131,9 +131,9 @@ export function SheetBody({ s }: { s: Sheet }) {
     case 'complain': return <Complain token={s.token} />
     case 'sent': return <Sent id={s.id} />
     case 'complaints': return <Complaints token={s.token} id={s.id} />
-    case 'lost': return <><h2>Lost your slip?</h2><p>Tell your vehicle number at the exit gate and pay the normal bill.</p><p>If the car is in your PARKER account, the receipt is already in My parking.</p><B a="my">Open My parking</B></>
+    case 'lost': return <><h2>Lost your slip?</h2><p>Tell your vehicle number at the exit gate and pay the normal bill.</p><p>If you scanned the slip before, its bill is in My parking.</p><B a="my">Open My parking</B></>
     case 'help': return <Help />
     case 'delete': return <Remove />
-    case 'privacy': return <><h2>Privacy</h2><p>Your receipts are never shown to someone who only knows your vehicle number. They open with the slip, or in the account that scanned it.</p><p>When you login we get your name and email from Google or Apple. We keep the vehicles you add and the receipts you scan. We do not sell them or use them for ads.</p><p>PARKER is an undertaking of Saroj Kumar Chowdhary.</p>{person && <button className="lnk" onClick={() => open({ k: 'delete' })}>Delete my account</button>}</>
+    case 'privacy': return <><h2>Privacy</h2><p>A person who logs in and adds a vehicle number can see the finished visits of that vehicle: the time, the site and the amount. A vehicle that is parked now shows only to the person who scans its slip.</p><p>When you login we get your name and email from Google or Apple. We keep the vehicles you add and the receipts you scan. We do not sell them or use them for ads.</p><p>PARKER is an undertaking of Saroj Kumar Chowdhary.</p>{person && <button className="lnk" onClick={() => open({ k: 'delete' })}>Delete my account</button>}</>
   }
 }
